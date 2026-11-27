@@ -1,0 +1,415 @@
+import re
+import sys
+
+from ._constants import (
+    SUPPRESS, OPTIONAL, ZERO_OR_MORE, ONE_OR_MORE, PARSER, REMAINDER,
+    ArgumentError, Namespace, _prog_name, _get_action_name,
+)
+from ._action import Action, HelpAction, VersionAction, make_action
+from ._events import (
+    StartEvent, OptionEvent, PositionalEvent, DefaultEvent,
+    HelpRequestedEvent, VersionRequestedEvent, ErrorEvent, EndEvent,
+)
+from ._recognizer import (
+    get_values, match_argument, match_arguments_partial, get_value,
+)
+
+
+class Parser:
+    def __init__(self, prog=None, *, description=None, epilog=None,
+                 prefix_chars='-', fromfile_prefix_chars=None,
+                 argument_default=None, allow_abbrev=True,
+                 add_help=True, add_version=False):
+        self.prog = prog or _prog_name()
+        self.description = description
+        self.epilog = epilog
+        self.prefix_chars = prefix_chars
+        self.fromfile_prefix_chars = fromfile_prefix_chars
+        self.argument_default = argument_default
+        self.allow_abbrev = allow_abbrev
+        self.add_help = add_help
+        self.add_version = add_version
+
+        self._actions: list[Action] = []
+        self._option_string_actions: dict[str, Action] = {}
+        self._defaults: dict[str, object] = {}
+        self._negative_number_matcher = re.compile(r'-\.?\d')
+        self._has_negative_number_optionals: list[bool] = []
+
+        if add_help:
+            self.add_action(HelpAction(['-h', '--help']))
+
+    # ---------------------------------------------------------------- add
+    def add_argument(self, *args, **kwargs) -> Action:
+        if 'action' in kwargs:
+            raise TypeError(
+                "'action=' is not supported: there is only one value kind. "
+                "For flags use nargs=0; for repeatable semantics write the "
+                "handler body (or use single=True to forbid repeats)."
+            )
+        if 'const' in kwargs:
+            raise TypeError(
+                "'const=' is not supported: handle flag semantics in the "
+                "handler body."
+            )
+        chars = self.prefix_chars
+        if not args or len(args) == 1 and args[0][0] not in chars:
+            if args and 'dest' in kwargs:
+                raise TypeError('dest supplied twice for positional, '
+                                'did you mean metavar?')
+            kwargs = self._get_positional_kwargs(*args, **kwargs)
+        else:
+            kwargs = self._get_optional_kwargs(*args, **kwargs)
+
+        if 'default' not in kwargs:
+            dest = kwargs['dest']
+            if dest in self._defaults:
+                kwargs['default'] = self._defaults[dest]
+            elif self.argument_default is not None:
+                kwargs['default'] = self.argument_default
+
+        return self.add_action(make_action(**kwargs))
+
+    def add_action(self, action: Action) -> Action:
+        if not action.option_strings and action.nargs == 0:
+            raise ValueError('nargs=0 is invalid for positional arguments')
+        self._actions.append(action)
+        for opt in action.option_strings:
+            if opt in self._option_string_actions:
+                raise ArgumentError(action,
+                                    f'conflicting option string: {opt}')
+            self._option_string_actions[opt] = action
+        for opt in action.option_strings:
+            if self._negative_number_matcher.match(opt):
+                if not self._has_negative_number_optionals:
+                    self._has_negative_number_optionals.append(True)
+        return action
+
+    # ---- copied from backport
+    def _get_positional_kwargs(self, dest, **kwargs):
+        if 'required' in kwargs:
+            raise TypeError("'required' is an invalid argument for positionals")
+        nargs = kwargs.get('nargs')
+        if nargs == 0:
+            raise ValueError('nargs for positionals must be != 0')
+        if nargs not in (OPTIONAL, ZERO_OR_MORE, REMAINDER, SUPPRESS):
+            kwargs['required'] = True
+        return dict(kwargs, dest=dest, option_strings=[])
+
+    def _get_optional_kwargs(self, *args, **kwargs):
+        chars = self.prefix_chars
+        option_strings = []
+        for s in args:
+            if s[0] not in chars:
+                raise ValueError(f'invalid option string {s!r}: must start '
+                                 f'with a character {chars!r}')
+            option_strings.append(s)
+        dest = kwargs.pop('dest', None)
+        if dest is None:
+            priority = 0
+            for s in option_strings:
+                if len(s) <= 2:
+                    if priority < 1:
+                        dest = s.lstrip(chars); priority = 1
+                elif s[1] not in chars:
+                    if priority < 2:
+                        dest = s.lstrip(chars); priority = 2
+                else:
+                    dest = s.lstrip(chars); break
+            if not dest:
+                raise TypeError(f'dest= is required for options like '
+                                f'{repr(option_strings)[1:-1]}')
+            dest = dest.replace('-', '_')
+        return dict(kwargs, dest=dest, option_strings=option_strings)
+
+    def _parse_optional(self, arg_string):
+        if not arg_string or arg_string[0] not in self.prefix_chars:
+            return None
+        if arg_string in self._option_string_actions:
+            return [(self._option_string_actions[arg_string],
+                     arg_string, None, None)]
+        if len(arg_string) == 1:
+            return None
+        option_string, sep, explicit_arg = arg_string.partition('=')
+        if sep and option_string in self._option_string_actions:
+            return [(self._option_string_actions[option_string],
+                     option_string, sep, explicit_arg)]
+        option_tuples = self._get_option_tuples(arg_string)
+        if option_tuples:
+            return option_tuples
+        if self._negative_number_matcher.match(arg_string):
+            if not self._has_negative_number_optionals:
+                return None
+        if ' ' in arg_string:
+            return None
+        return [(None, arg_string, None, None)]
+
+    def _get_option_tuples(self, option_string):
+        result = []
+        chars = self.prefix_chars
+        if option_string[0] in chars and option_string[1] in chars:
+            if self.allow_abbrev:
+                opt, sep, explicit = option_string.partition('=')
+                if not sep:
+                    sep = explicit = None
+                for s in self._option_string_actions:
+                    if s.startswith(opt):
+                        result.append((self._option_string_actions[s],
+                                       s, sep, explicit))
+        elif option_string[0] in chars and option_string[1] not in chars:
+            opt, sep, explicit = option_string.partition('=')
+            if not sep:
+                sep = explicit = None
+            short_opt = option_string[:2]
+            short_explicit = option_string[2:]
+            for s in self._option_string_actions:
+                if s == short_opt:
+                    result.append((self._option_string_actions[s],
+                                   s, '', short_explicit))
+                elif self.allow_abbrev and s.startswith(opt):
+                    result.append((self._option_string_actions[s],
+                                   s, sep, explicit))
+        else:
+            raise ArgumentError(None, f'unexpected option string: {option_string}')
+        return result
+
+    def _read_args_from_files(self, arg_strings):
+        new = []
+        for s in arg_strings:
+            if not s or s[0] not in self.fromfile_prefix_chars:
+                new.append(s)
+                continue
+            try:
+                with open(s[1:], encoding=sys.getfilesystemencoding(),
+                          errors=sys.getfilesystemencodeerrors()) as f:
+                    inner = []
+                    for line in f.read().splitlines():
+                        inner.extend(self.convert_arg_line_to_args(line))
+                    new.extend(self._read_args_from_files(inner))
+            except OSError as err:
+                raise ArgumentError(None, str(err))
+        return new
+
+    def convert_arg_line_to_args(self, arg_line):
+        return [arg_line]
+
+    # ---------------------------------------------------------------- parse
+    def iter_events(self, args=None):
+        if args is None:
+            args = sys.argv[1:]
+        else:
+            args = list(args)
+        if self.fromfile_prefix_chars is not None:
+            args = self._read_args_from_files(args)
+
+        # classify each arg as option / positional / '--'
+        option_indices: dict[int, list] = {}
+        parts: list[str] = []
+        i = 0
+        while i < len(args):
+            s = args[i]
+            if s == '--':
+                parts.append('-')
+                i += 1
+                while i < len(args):
+                    parts.append('A'); i += 1
+                break
+            opt = self._parse_optional(s)
+            if opt is None:
+                parts.append('A')
+            else:
+                option_indices[i] = opt
+                parts.append('O')
+            i += 1
+        pattern = ''.join(parts)
+
+        yield StartEvent(self)
+
+        extras: list[str] = []
+        seen_actions: set[Action] = set()
+
+        def fire(action, values, option_string=None):
+            # structural intercepts
+            if isinstance(action, HelpAction):
+                yield HelpRequestedEvent(action); return
+            if isinstance(action, VersionAction):
+                yield VersionRequestedEvent(action, action.version); return
+            if action.single and action in seen_actions:
+                yield ErrorEvent(
+                    action,
+                    f'argument {_get_action_name(action)} may only be given once',
+                )
+                return
+            seen_actions.add(action)
+            if option_string is not None:
+                yield OptionEvent(action, option_string, values)
+            else:
+                yield PositionalEvent(action, values)
+
+        def consume_optional(start):
+            tuples = option_indices[start]
+            if len(tuples) > 1:
+                matches = ', '.join(o for _, o, _, _ in tuples)
+                yield ErrorEvent(None, f'ambiguous option: {args[start]} '
+                                       f'could match {matches}')
+                return start + 1
+            action, option_string, sep, explicit = tuples[0]
+
+            action_tuples: list[tuple] = []
+            while True:
+                if action is None:
+                    extras.append(args[start]); return start + 1
+
+                if explicit is not None:
+                    arg_count = match_argument(action, 'A')
+                    chars = self.prefix_chars
+                    if (arg_count == 0 and option_string[1] not in chars
+                            and explicit != ''):
+                        if sep or explicit[0] in chars:
+                            yield ErrorEvent(action,
+                                             f'ignored explicit argument '
+                                             f'{explicit!r}')
+                            return start + 1
+                        action_tuples.append((action, [], option_string))
+                        char = option_string[0]
+                        option_string = char + explicit[0]
+                        if option_string in self._option_string_actions:
+                            action = self._option_string_actions[option_string]
+                            explicit = explicit[1:]
+                            if not explicit:
+                                sep = explicit = None
+                            elif explicit[0] == '=':
+                                sep = '='; explicit = explicit[1:]
+                            else:
+                                sep = ''
+                        else:
+                            extras.append(char + explicit)
+                            return start + 1
+                    elif arg_count == 1:
+                        action_tuples.append((action, [explicit], option_string))
+                        break
+                    else:
+                        yield ErrorEvent(action,
+                                         f'ignored explicit argument {explicit!r}')
+                        return start + 1
+                else:
+                    next_start = start + 1
+                    try:
+                        arg_count = match_argument(action, pattern[next_start:])
+                    except ArgumentError as err:
+                        yield ErrorEvent(action, err.message)
+                        return start + 1
+                    stop = next_start + arg_count
+                    action_tuples.append((action, args[next_start:stop],
+                                          option_string))
+                    start = stop
+                    break
+
+            for a, raw, opt in action_tuples:
+                try:
+                    values = get_values(a, raw)
+                except ArgumentError as err:
+                    yield ErrorEvent(a, err.message)
+                    return start
+                if values is not SUPPRESS:
+                    yield from fire(a, values, opt)
+            return start if explicit is None else start + 1
+
+        positionals = [a for a in self._actions if not a.option_strings]
+
+        def consume_positionals(start):
+            counts = match_arguments_partial(positionals, pattern[start:])
+            for action, n in zip(positionals, counts):
+                raw = args[start:start + n]
+                if action.nargs == PARSER:
+                    if pattern[start] == '-':
+                        raw.remove('--')
+                elif action.nargs != REMAINDER:
+                    if pattern.find('-', start, start + n) >= 0:
+                        raw.remove('--')
+                start += n
+                try:
+                    values = get_values(action, raw)
+                except ArgumentError as err:
+                    yield ErrorEvent(action, err.message)
+                    return start
+                if values is not SUPPRESS:
+                    yield from fire(action, values)
+            positionals[:] = positionals[len(counts):]
+            return start
+
+        start = 0
+        max_opt = max(option_indices) if option_indices else -1
+        while start <= max_opt:
+            nxt = start
+            while nxt <= max_opt and nxt not in option_indices:
+                nxt += 1
+            if start != nxt:
+                end = yield from consume_positionals(start)
+                if end > start:
+                    start = end; continue
+                start = end
+            if start not in option_indices:
+                extras.extend(args[start:nxt])
+                start = nxt
+            start = yield from consume_optional(start)
+
+        end = yield from consume_positionals(start)
+        extras.extend(args[end:])
+
+        for action in self._actions:
+            if action in seen_actions or action.default is SUPPRESS:
+                continue
+            value = action.default
+            if isinstance(value, str):
+                value = get_value(action, value)
+            yield DefaultEvent(action, value)
+
+        yield EndEvent(extras)
+
+    # ---------------------------------------------------------------- fold
+    def parse_into(self, target, args=None):
+        if isinstance(target, type):
+            target = target()
+        seen: set[Action] = set()
+        for ev in self.iter_events(args):
+            if isinstance(ev, (OptionEvent, PositionalEvent)):
+                self._apply(target, ev.action, ev.values,
+                            getattr(ev, 'option_string', None))
+                seen.add(ev.action)
+            elif isinstance(ev, DefaultEvent):
+                if not hasattr(target, ev.action.dest):
+                    setattr(target, ev.action.dest, ev.value)
+            elif isinstance(ev, HelpRequestedEvent):
+                sys.stdout.write(self.format_help())
+                raise SystemExit(0)
+            elif isinstance(ev, VersionRequestedEvent):
+                sys.stdout.write((ev.version or '') + '\n')
+                raise SystemExit(0)
+            elif isinstance(ev, ErrorEvent):
+                raise ArgumentError(ev.action, ev.message)
+        if hasattr(target, '__post_init__'):
+            target.__post_init__()
+        return target
+
+    def _apply(self, target, action, values, option_string):
+        # default writer: one branch
+        if action.nargs == 0:
+            neg = bool(option_string) and option_string.startswith('--no-')
+            setattr(target, action.dest, not neg)
+            return
+        setattr(target, action.dest, values)
+
+    # very minimal formatter — real one is step 2
+    def format_help(self) -> str:
+        lines = [f'usage: {self.prog}']
+        if self.description:
+            lines += ['', self.description]
+        if self._actions:
+            lines += ['', 'options:']
+            for action in self._actions:
+                if action.help is SUPPRESS or not action.option_strings:
+                    continue
+                names = ', '.join(action.option_strings)
+                lines.append(f'  {names:<24} {action.help or ""}')
+        return '\n'.join(lines) + '\n'
