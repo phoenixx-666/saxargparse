@@ -18,9 +18,9 @@ from ._recognizer import (
 
 class Parser:
     def __init__(self, prog=None, *, description=None, epilog=None,
-                prefix_chars='-', fromfile_prefix_chars=None,
-                argument_default=None, allow_abbrev=True,
-                add_help=True, eager_help=True):
+                 prefix_chars='-', fromfile_prefix_chars=None,
+                 argument_default=None, allow_abbrev=True,
+                 add_help=True, eager_help=True):
         self.prog = prog or _prog_name()
         self.description = description
         self.epilog = epilog
@@ -29,7 +29,7 @@ class Parser:
         self.argument_default = argument_default
         self.allow_abbrev = allow_abbrev
         self.add_help = add_help
-        self.eager_help = eager_help          # ← new
+        self.eager_help = eager_help          # NEW
 
         self._actions: list[Action] = []
         self._option_string_actions: dict[str, list[Action]] = {}
@@ -92,7 +92,7 @@ class Parser:
                     self._has_negative_number_optionals.append(True)
         return action
 
-    # ---- copy helpers (unchanged from earlier)
+    # ---- copy helpers
     def _get_positional_kwargs(self, dest, **kwargs):
         if 'required' in kwargs:
             raise TypeError("'required' is an invalid argument for positionals")
@@ -100,7 +100,8 @@ class Parser:
         if nargs == 0:
             raise ValueError('nargs for positionals must be != 0')
         if nargs not in (OPTIONAL, ZERO_OR_MORE, REMAINDER, SUPPRESS):
-            if not (isinstance(nargs, str) and (nargs.endswith('+') or '-' in nargs)):
+            if not (isinstance(nargs, str)
+                    and (nargs.endswith('+') or '-' in nargs)):
                 kwargs['required'] = True
         return dict(kwargs, dest=dest, option_strings=[])
 
@@ -201,6 +202,56 @@ class Parser:
     def convert_arg_line_to_args(self, arg_line):
         return [arg_line]
 
+    # ---------------------------------------------------------------- eager
+    def _prescan_help_version(self, args):
+        """Find the first --help / --version before '--'. Exact matches
+        only; bundled short flags are expanded."""
+        if not args:
+            return None
+
+        help_actions: dict[str, HelpAction] = {}
+        version_actions: dict[str, VersionAction] = {}
+        for opt, actions in self._option_string_actions.items():
+            for a in actions:
+                if isinstance(a, HelpAction):
+                    help_actions[opt] = a
+                    break
+                if isinstance(a, VersionAction):
+                    version_actions[opt] = a
+                    break
+
+        if not help_actions and not version_actions:
+            return None
+
+        for token in args:
+            if token == '--':
+                break
+
+            if token in help_actions:
+                return HelpRequestedEvent(help_actions[token])
+            if token in version_actions:
+                a = version_actions[token]
+                return VersionRequestedEvent(a, a.version)
+
+            if (len(token) > 2
+                    and token[0] in self.prefix_chars
+                    and token[1] not in self.prefix_chars
+                    and '=' not in token):
+                for i in range(1, len(token)):
+                    single = token[0] + token[i]
+                    if single in help_actions:
+                        return HelpRequestedEvent(help_actions[single])
+                    if single in version_actions:
+                        a = version_actions[single]
+                        return VersionRequestedEvent(a, a.version)
+                    if single in self._option_string_actions:
+                        if any(a.nargs != 0
+                               for a in self._option_string_actions[single]):
+                            break            # rest is this option's value
+                    else:
+                        break                # unknown; normal parse reports it
+        return None
+
     # ---------------------------------------------------------------- parse
     def iter_events(self, args=None):
         if args is None:
@@ -208,25 +259,24 @@ class Parser:
         else:
             args = list(args)
 
-        yield StartEvent(self)                              # ← moved up
+        yield StartEvent(self)
 
         if self.fromfile_prefix_chars is not None:
             try:
                 args = self._read_args_from_files(args)
             except ArgumentError as err:
-                yield ErrorEvent(None, err.message)         # ← new: becomes event
+                yield ErrorEvent(None, err.message)
                 yield EndEvent([])
                 return
 
-        # ---- classify
+        # classify
         option_indices: dict[int, list] = {}
         parts: list[str] = []
         i = 0
         while i < len(args):
             s = args[i]
             if s == '--':
-                parts.append('-')
-                i += 1
+                parts.append('-'); i += 1
                 while i < len(args):
                     parts.append('A'); i += 1
                 break
@@ -239,8 +289,7 @@ class Parser:
             i += 1
         pattern = ''.join(parts)
 
-        # ---- eager help / version
-        if self.eager_help:                                 # ← new
+        if self.eager_help:
             hv = self._prescan_help_version(args)
             if hv is not None:
                 yield hv
@@ -256,7 +305,7 @@ class Parser:
             if isinstance(action, VersionAction):
                 yield VersionRequestedEvent(action, action.version); return
             if action.single and action in seen_actions:
-                yield ErrorEvent(action, 'may only be given once')   # ← fixed
+                yield ErrorEvent(action, 'may only be given once')
                 return
             seen_actions.add(action)
             if option_string is not None:
@@ -264,7 +313,6 @@ class Parser:
             else:
                 yield PositionalEvent(action, values)
 
-        # ---- consume_optional
         def consume_optional(start):
             tuples = option_indices[start]
             opt_strings = {t[1] for t in tuples}
@@ -277,8 +325,7 @@ class Parser:
             if tuples[0][0] is None:
                 extras.append(args[start]); return start + 1
 
-            # -------- single-handler path: use original argparse logic
-            if len(tuples) == 1:
+           # -------- single-handler path: use original argparse logic            if len(tuples) == 1:
                 action, option_string, sep, explicit = tuples[0]
                 action_tuples: list[tuple] = []
                 while True:
@@ -344,8 +391,9 @@ class Parser:
                         yield from fire(a, values, opt)
                 return start if explicit is None else start + 1
 
-            # -------- multi-handler path: longest match, tie → source order
-            best = None  # (arg_count, -order, action, opt_string, raw)
+            # multi-handler: longest match, ties → source order
+
+            best = None
             for order, (action, opt_string, sep, explicit) in enumerate(tuples):
                 if action is None:
                     continue
@@ -442,65 +490,13 @@ class Parser:
 
         yield EndEvent(extras)
 
-    def _prescan_help_version(self, args):
-        """Find the first --help / --version before '--'. Returns the event or
-        None. Exact matches only; bundled short flags are expanded.
-        """
-        if not args:
-            return None
-
-        help_actions: dict[str, HelpAction] = {}
-        version_actions: dict[str, VersionAction] = {}
-        for opt, actions in self._option_string_actions.items():
-            for a in actions:
-                if isinstance(a, HelpAction):
-                    help_actions[opt] = a
-                    break
-                if isinstance(a, VersionAction):
-                    version_actions[opt] = a
-                    break
-
-        if not help_actions and not version_actions:
-            return None
-
-        for token in args:
-            if token == '--':
-                break
-
-            if token in help_actions:
-                return HelpRequestedEvent(help_actions[token])
-            if token in version_actions:
-                a = version_actions[token]
-                return VersionRequestedEvent(a, a.version)
-
-            # bundled short flags: -vh, -hv, -vvh; stop at a value-taking option
-            if (len(token) > 2
-                    and token[0] in self.prefix_chars
-                    and token[1] not in self.prefix_chars
-                    and '=' not in token):
-                for i in range(1, len(token)):
-                    single = token[0] + token[i]
-                    if single in help_actions:
-                        return HelpRequestedEvent(help_actions[single])
-                    if single in version_actions:
-                        a = version_actions[single]
-                        return VersionRequestedEvent(a, a.version)
-                    if single in self._option_string_actions:
-                        if any(a.nargs != 0
-                            for a in self._option_string_actions[single]):
-                            break                # rest is the value
-                    else:
-                        break                    # unknown; let normal parse error
-        return None
-
-    # ---- parse_into (unchanged; _apply handles list-valued nargs)
+    # ---------------------------------------------------------------- fold
     def parse_into(self, target, args=None):
         if isinstance(target, type):
             target = target()
 
-        # Multi-handler is not supported by parse_into — the flag form yields
-        # True and the value form yields ['red'] on the same dest, so the
-        # result is not type-stable. Use SAXHandler with method bodies.
+        # multi-handler is not supported by parse_into — flag form yields
+        # True, value form yields ['red'] on the same dest → not type-stable
         for opt, actions in self._option_string_actions.items():
             if len(actions) > 1:
                 raise NotImplementedError(
@@ -524,8 +520,7 @@ class Parser:
                 raise SystemExit(0)
             elif isinstance(ev, ErrorEvent):
                 raise ArgumentError(ev.action, ev.message)
-            elif isinstance(ev, EndEvent):                  # ← new branch
-                if ev.extras:
+            elif isinstance(ev, EndEvent) and ev.extras:
                     raise ArgumentError(
                         None,
                         f'unrecognized arguments: {" ".join(ev.extras)}',
@@ -536,17 +531,11 @@ class Parser:
         return target
 
     def _apply(self, target, action, values, option_string):
-        try:
-            if action.nargs == 0:
-                neg = bool(option_string) and option_string.startswith('--no-')
-                setattr(target, action.dest, not neg)
-            else:
-                setattr(target, action.dest, values)
-        except (AttributeError, TypeError) as exc:
-            raise ArgumentError(
-                action,
-                f'cannot set {action.dest!r} on {type(target).__name__}: {exc}',
-            ) from exc
+        if action.nargs == 0:
+            neg = bool(option_string) and option_string.startswith('--no-')
+            setattr(target, action.dest, not neg)
+            return
+        setattr(target, action.dest, values)
 
     def format_help(self) -> str:
         lines = [f'usage: {self.prog}']
