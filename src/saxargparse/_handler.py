@@ -61,7 +61,9 @@ def _make_decorator(spec_cls, *args, **kwargs):
     spec = spec_cls(*args, **kwargs)
     def deco(target):
         if isinstance(target, _ActionMethod):
-            target.specs.append(spec)
+            # Stacked decorator: prepend so list order == source order
+            # (top of source renders first).
+            target.specs.insert(0, spec)
             return target
         return _ActionMethod(target, [spec])
     return deco
@@ -104,6 +106,12 @@ class SAXHandler:
     DESCRIPTION: str | None = None
     EPILOG: str | None = None
     VERSION: str | None = None
+
+    # Policy flags for _walk's auto-add behaviour:
+    #   AUTO_HELP = True   → add '-h', '--help' if no @help declared
+    #   AUTO_HELP = False  → never auto-add (user is on their own)
+    #   VERSION = "x.y.z"  → add '--version' if no @version declared
+    AUTO_HELP: bool = True
 
     def __init__(self, sink=None, parent=None):
         self.parent = parent
@@ -151,7 +159,9 @@ class SAXHandler:
             prog=prog or self.PROG,
             description=self.DESCRIPTION,
             epilog=self.EPILOG,
-            add_version=bool(self.VERSION),
+            # _walk owns help/version lifecycle for handler mode; the
+            # raw Parser's auto-add would collide with @help / @version.
+            add_help=False,
         )
         _walk(self, parser)
         self._parser = parser
@@ -173,23 +183,18 @@ class SAXHandler:
 
 
 def _walk(handler: SAXHandler, parser: Parser) -> None:
-    has_help = has_version = False
     for m in _collect_action_methods(type(handler)):
         bound = m.func.__get__(handler)
         for spec in m.specs:
             action = spec.build(parser)
             handler._action_methods[action] = bound
-            if isinstance(action, HelpAction):
-                has_help = True
-            elif isinstance(action, VersionAction):
-                has_version = True
 
-    # auto-add defaults if not provided
-    if parser.add_help and not has_help:
+    # Scan parser._actions (not just what @help/@version built) so a
+    # manual `_walk(handler, preconfigured_parser)` doesn't double-add.
+    if (handler.AUTO_HELP
+            and not any(isinstance(a, HelpAction) for a in parser._actions)):
         parser.add_action(HelpAction(['-h', '--help']))
-    if parser.add_version and not has_version:
-        v = getattr(handler, 'VERSION', None)
-        if v is None:
-            raise ValueError('version= required: pass it to @version or set '
-                             'a VERSION class attribute on the handler')
-        parser.add_action(VersionAction(['--version'], version=v))
+
+    if (handler.VERSION
+            and not any(isinstance(a, VersionAction) for a in parser._actions)):
+        parser.add_action(VersionAction(['--version'], version=handler.VERSION))

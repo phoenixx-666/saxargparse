@@ -3,6 +3,7 @@ from gettext import gettext as _
 from typing import Any, Callable
 
 from ._constants import SUPPRESS
+from ._recognizer import _nargs_bounds
 
 
 @dataclass(eq=False)
@@ -27,9 +28,7 @@ class HelpAction(Action):
     def __init__(self, option_strings, *, help=None):
         super().__init__(
             option_strings=list(option_strings),
-            dest=SUPPRESS,
-            nargs=0,
-            default=SUPPRESS,
+            dest=SUPPRESS, nargs=0, default=SUPPRESS,
             help=help or _('show this help message and exit'),
         )
 
@@ -38,9 +37,7 @@ class VersionAction(Action):
     def __init__(self, option_strings, *, version=None, help=None):
         super().__init__(
             option_strings=list(option_strings),
-            dest=SUPPRESS,
-            nargs=0,
-            default=SUPPRESS,
+            dest=SUPPRESS, nargs=0, default=SUPPRESS,
             help=help or _("show program's version number and exit"),
         )
         self.version = version
@@ -49,25 +46,25 @@ class VersionAction(Action):
 def make_action(*, option_strings, dest, nargs=None, default=None,
                 type=None, choices=None, required=False,
                 help=None, metavar=None, deprecated=False,
-                single=False) -> Action:
-    """The only structural invariants that survived: positionals cannot
-    have nargs=0 and cannot be single=True."""
+                single=False, flag=False) -> Action:
+    # flag=True is pure sugar for nargs=0
+    if flag:
+        if nargs is not None:
+            raise ValueError('flag=True and nargs= are mutually exclusive')
+        nargs = 0
+
+    # validate nargs shape eagerly
+    _nargs_bounds(nargs)
+
     if not option_strings:
         if nargs == 0:
-            raise ValueError('nargs=0 is invalid for positionals')
+            raise ValueError('nargs=0 / flag=True is invalid for positionals')
         if single:
-            raise ValueError('single=True is only meaningful for '
-                             'optional arguments')
+            raise ValueError('single=True is only meaningful for optionals')
+
     return Action(
         option_strings=list(option_strings),
-        dest=dest,
-        nargs=nargs,
-        default=default,
-        type=type,
-        choices=choices,
-        required=required,
-        help=help,
-        metavar=metavar,
-        deprecated=deprecated,
-        single=single,
+        dest=dest, nargs=nargs, default=default, type=type,
+        choices=choices, required=required, help=help, metavar=metavar,
+        deprecated=deprecated, single=single,
     )

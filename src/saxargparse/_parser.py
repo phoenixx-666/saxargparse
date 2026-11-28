@@ -11,7 +11,8 @@ from ._events import (
     HelpRequestedEvent, VersionRequestedEvent, ErrorEvent, EndEvent,
 )
 from ._recognizer import (
-    get_values, match_argument, match_arguments_partial, get_value,
+    _nargs_bounds, get_values, match_argument, match_arguments_partial,
+    get_value,
 )
 
 
@@ -19,7 +20,7 @@ class Parser:
     def __init__(self, prog=None, *, description=None, epilog=None,
                  prefix_chars='-', fromfile_prefix_chars=None,
                  argument_default=None, allow_abbrev=True,
-                 add_help=True, add_version=False):
+                 add_help=True):
         self.prog = prog or _prog_name()
         self.description = description
         self.epilog = epilog
@@ -28,10 +29,9 @@ class Parser:
         self.argument_default = argument_default
         self.allow_abbrev = allow_abbrev
         self.add_help = add_help
-        self.add_version = add_version
 
         self._actions: list[Action] = []
-        self._option_string_actions: dict[str, Action] = {}
+        self._option_string_actions: dict[str, list[Action]] = {}
         self._defaults: dict[str, object] = {}
         self._negative_number_matcher = re.compile(r'-\.?\d')
         self._has_negative_number_optionals: list[bool] = []
@@ -43,14 +43,14 @@ class Parser:
     def add_argument(self, *args, **kwargs) -> Action:
         if 'action' in kwargs:
             raise TypeError(
-                "'action=' is not supported: there is only one value kind. "
-                "For flags use nargs=0; for repeatable semantics write the "
-                "handler body (or use single=True to forbid repeats)."
+                "'action=' is not supported: one value kind. For flags "
+                "use flag=True; for repeats write the handler body "
+                "(or single=True to forbid repeats)."
             )
         if 'const' in kwargs:
             raise TypeError(
-                "'const=' is not supported: handle flag semantics in the "
-                "handler body."
+                "'const=' is not supported: use flag=True for the zero-arg "
+                "form and a second @argument for the value form."
             )
         chars = self.prefix_chars
         if not args or len(args) == 1 and args[0][0] not in chars:
@@ -72,20 +72,26 @@ class Parser:
 
     def add_action(self, action: Action) -> Action:
         if not action.option_strings and action.nargs == 0:
-            raise ValueError('nargs=0 is invalid for positional arguments')
+            raise ValueError('nargs=0 / flag=True is invalid for '
+                             'positional arguments')
         self._actions.append(action)
         for opt in action.option_strings:
-            if opt in self._option_string_actions:
-                raise ArgumentError(action,
-                                    f'conflicting option string: {opt}')
-            self._option_string_actions[opt] = action
+            bucket = self._option_string_actions.setdefault(opt, [])
+            for other in bucket:
+                if _nargs_bounds(action.nargs) == _nargs_bounds(other.nargs):
+                    raise ArgumentError(
+                        action,
+                        f'conflicting option string: {opt} '
+                        f'(same nargs as {_get_action_name(other)})',
+                    )
+            bucket.append(action)
         for opt in action.option_strings:
             if self._negative_number_matcher.match(opt):
                 if not self._has_negative_number_optionals:
                     self._has_negative_number_optionals.append(True)
         return action
 
-    # ---- copied from backport
+    # ---- copy helpers (unchanged from earlier)
     def _get_positional_kwargs(self, dest, **kwargs):
         if 'required' in kwargs:
             raise TypeError("'required' is an invalid argument for positionals")
@@ -93,7 +99,8 @@ class Parser:
         if nargs == 0:
             raise ValueError('nargs for positionals must be != 0')
         if nargs not in (OPTIONAL, ZERO_OR_MORE, REMAINDER, SUPPRESS):
-            kwargs['required'] = True
+            if not (isinstance(nargs, str) and (nargs.endswith('+') or '-' in nargs)):
+                kwargs['required'] = True
         return dict(kwargs, dest=dest, option_strings=[])
 
     def _get_optional_kwargs(self, *args, **kwargs):
@@ -126,14 +133,14 @@ class Parser:
         if not arg_string or arg_string[0] not in self.prefix_chars:
             return None
         if arg_string in self._option_string_actions:
-            return [(self._option_string_actions[arg_string],
-                     arg_string, None, None)]
+            return [(a, arg_string, None, None)
+                    for a in self._option_string_actions[arg_string]]
         if len(arg_string) == 1:
             return None
         option_string, sep, explicit_arg = arg_string.partition('=')
         if sep and option_string in self._option_string_actions:
-            return [(self._option_string_actions[option_string],
-                     option_string, sep, explicit_arg)]
+            return [(a, option_string, sep, explicit_arg)
+                    for a in self._option_string_actions[option_string]]
         option_tuples = self._get_option_tuples(arg_string)
         if option_tuples:
             return option_tuples
@@ -152,33 +159,33 @@ class Parser:
                 opt, sep, explicit = option_string.partition('=')
                 if not sep:
                     sep = explicit = None
-                for s in self._option_string_actions:
+                for s, actions in self._option_string_actions.items():
                     if s.startswith(opt):
-                        result.append((self._option_string_actions[s],
-                                       s, sep, explicit))
+                        for a in actions:
+                            result.append((a, s, sep, explicit))
         elif option_string[0] in chars and option_string[1] not in chars:
             opt, sep, explicit = option_string.partition('=')
             if not sep:
                 sep = explicit = None
             short_opt = option_string[:2]
             short_explicit = option_string[2:]
-            for s in self._option_string_actions:
+            for s, actions in self._option_string_actions.items():
                 if s == short_opt:
-                    result.append((self._option_string_actions[s],
-                                   s, '', short_explicit))
+                    for a in actions:
+                        result.append((a, s, '', short_explicit))
                 elif self.allow_abbrev and s.startswith(opt):
-                    result.append((self._option_string_actions[s],
-                                   s, sep, explicit))
+                    for a in actions:
+                        result.append((a, s, sep, explicit))
         else:
-            raise ArgumentError(None, f'unexpected option string: {option_string}')
+            raise ArgumentError(None,
+                                f'unexpected option string: {option_string}')
         return result
 
     def _read_args_from_files(self, arg_strings):
         new = []
         for s in arg_strings:
             if not s or s[0] not in self.fromfile_prefix_chars:
-                new.append(s)
-                continue
+                new.append(s); continue
             try:
                 with open(s[1:], encoding=sys.getfilesystemencoding(),
                           errors=sys.getfilesystemencodeerrors()) as f:
@@ -202,15 +209,14 @@ class Parser:
         if self.fromfile_prefix_chars is not None:
             args = self._read_args_from_files(args)
 
-        # classify each arg as option / positional / '--'
+        # classify
         option_indices: dict[int, list] = {}
         parts: list[str] = []
         i = 0
         while i < len(args):
             s = args[i]
             if s == '--':
-                parts.append('-')
-                i += 1
+                parts.append('-'); i += 1
                 while i < len(args):
                     parts.append('A'); i += 1
                 break
@@ -229,7 +235,6 @@ class Parser:
         seen_actions: set[Action] = set()
 
         def fire(action, values, option_string=None):
-            # structural intercepts
             if isinstance(action, HelpAction):
                 yield HelpRequestedEvent(action); return
             if isinstance(action, VersionAction):
@@ -246,75 +251,133 @@ class Parser:
             else:
                 yield PositionalEvent(action, values)
 
+        # ---- consume_optional
         def consume_optional(start):
             tuples = option_indices[start]
-            if len(tuples) > 1:
-                matches = ', '.join(o for _, o, _, _ in tuples)
-                yield ErrorEvent(None, f'ambiguous option: {args[start]} '
-                                       f'could match {matches}')
+            opt_strings = {t[1] for t in tuples}
+            if len(opt_strings) > 1:
+                matches = ', '.join(sorted(opt_strings))
+                yield ErrorEvent(None,
+                                 f'ambiguous option: {args[start]} '
+                                 f'could match {matches}')
                 return start + 1
-            action, option_string, sep, explicit = tuples[0]
+            if tuples[0][0] is None:
+                extras.append(args[start]); return start + 1
 
-            action_tuples: list[tuple] = []
-            while True:
-                if action is None:
-                    extras.append(args[start]); return start + 1
-
-                if explicit is not None:
-                    arg_count = match_argument(action, 'A')
-                    chars = self.prefix_chars
-                    if (arg_count == 0 and option_string[1] not in chars
-                            and explicit != ''):
-                        if sep or explicit[0] in chars:
-                            yield ErrorEvent(action,
-                                             f'ignored explicit argument '
-                                             f'{explicit!r}')
+            # -------- single-handler path: use original argparse logic
+            if len(tuples) == 1:
+                action, option_string, sep, explicit = tuples[0]
+                action_tuples: list[tuple] = []
+                while True:
+                    if explicit is not None:
+                        try:
+                            arg_count = match_argument(action, 'A')
+                        except ArgumentError as err:
+                            yield ErrorEvent(action, err.message)
                             return start + 1
-                        action_tuples.append((action, [], option_string))
-                        char = option_string[0]
-                        option_string = char + explicit[0]
-                        if option_string in self._option_string_actions:
-                            action = self._option_string_actions[option_string]
-                            explicit = explicit[1:]
-                            if not explicit:
-                                sep = explicit = None
-                            elif explicit[0] == '=':
-                                sep = '='; explicit = explicit[1:]
+                        chars = self.prefix_chars
+                        if (arg_count == 0 and option_string[1] not in chars
+                                and explicit != ''):
+                            if sep or explicit[0] in chars:
+                                yield ErrorEvent(
+                                    action,
+                                    f'ignored explicit argument {explicit!r}')
+                                return start + 1
+                            action_tuples.append((action, [], option_string))
+                            char = option_string[0]
+                            option_string = char + explicit[0]
+                            if option_string in self._option_string_actions:
+                                action = self._option_string_actions[
+                                    option_string][0]
+                                explicit = explicit[1:]
+                                if not explicit:
+                                    sep = explicit = None
+                                elif explicit[0] == '=':
+                                    sep = '='; explicit = explicit[1:]
+                                else:
+                                    sep = ''
                             else:
-                                sep = ''
+                                extras.append(char + explicit)
+                                return start + 1
+                        elif arg_count == 1:
+                            action_tuples.append(
+                                (action, [explicit], option_string))
+                            break
                         else:
-                            extras.append(char + explicit)
+                            yield ErrorEvent(
+                                action,
+                                f'ignored explicit argument {explicit!r}')
                             return start + 1
-                    elif arg_count == 1:
-                        action_tuples.append((action, [explicit], option_string))
-                        break
                     else:
-                        yield ErrorEvent(action,
-                                         f'ignored explicit argument {explicit!r}')
-                        return start + 1
+                        next_start = start + 1
+                        try:
+                            arg_count = match_argument(action,
+                                                       pattern[next_start:])
+                        except ArgumentError as err:
+                            yield ErrorEvent(action, err.message)
+                            return start + 1
+                        stop = next_start + arg_count
+                        action_tuples.append((action,
+                                              args[next_start:stop],
+                                              option_string))
+                        start = stop
+                        break
+                for a, raw, opt in action_tuples:
+                    try:
+                        values = get_values(a, raw)
+                    except ArgumentError as err:
+                        yield ErrorEvent(a, err.message); return start
+                    if values is not SUPPRESS:
+                        yield from fire(a, values, opt)
+                return start if explicit is None else start + 1
+
+            # -------- multi-handler path: longest match, tie → source order
+            best = None  # (arg_count, -order, action, opt_string, raw)
+            for order, (action, opt_string, sep, explicit) in enumerate(tuples):
+                if action is None:
+                    continue
+                if explicit is not None:
+                    try:
+                        arg_count = match_argument(action, 'A')
+                    except ArgumentError:
+                        continue
+                    if arg_count == 0:
+                        # flag with explicit value: rejected (can't bundle
+                        # or add value to a flag). Fall through to another.
+                        continue
+                    elif arg_count == 1:
+                        trial = (1, -order, action, opt_string, [explicit])
+                    else:
+                        continue
                 else:
                     next_start = start + 1
                     try:
-                        arg_count = match_argument(action, pattern[next_start:])
-                    except ArgumentError as err:
-                        yield ErrorEvent(action, err.message)
-                        return start + 1
+                        arg_count = match_argument(action,
+                                                   pattern[next_start:])
+                    except ArgumentError:
+                        continue
                     stop = next_start + arg_count
-                    action_tuples.append((action, args[next_start:stop],
-                                          option_string))
-                    start = stop
-                    break
+                    trial = (arg_count, -order, action, opt_string,
+                             args[next_start:stop])
+                if best is None or trial[:2] > best[:2]:
+                    best = trial
 
-            for a, raw, opt in action_tuples:
-                try:
-                    values = get_values(a, raw)
-                except ArgumentError as err:
-                    yield ErrorEvent(a, err.message)
-                    return start
-                if values is not SUPPRESS:
-                    yield from fire(a, values, opt)
-            return start if explicit is None else start + 1
+            if best is None:
+                yield ErrorEvent(tuples[0][0],
+                                 f'{args[start]}: expected arguments')
+                return start + 1
 
+            arg_count, _, action, opt_string, raw = best
+            try:
+                values = get_values(action, raw)
+            except ArgumentError as err:
+                yield ErrorEvent(action, err.message)
+                return start + 1 + arg_count
+            if values is not SUPPRESS:
+                yield from fire(action, values, opt_string)
+            return start + 1 + arg_count
+
+        # ---- consume_positionals (unchanged — single handler per slot)
         positionals = [a for a in self._actions if not a.option_strings]
 
         def consume_positionals(start):
@@ -331,8 +394,7 @@ class Parser:
                 try:
                     values = get_values(action, raw)
                 except ArgumentError as err:
-                    yield ErrorEvent(action, err.message)
-                    return start
+                    yield ErrorEvent(action, err.message); return start
                 if values is not SUPPRESS:
                     yield from fire(action, values)
             positionals[:] = positionals[len(counts):]
@@ -367,16 +429,14 @@ class Parser:
 
         yield EndEvent(extras)
 
-    # ---------------------------------------------------------------- fold
+    # ---- parse_into (unchanged; _apply handles list-valued nargs)
     def parse_into(self, target, args=None):
         if isinstance(target, type):
             target = target()
-        seen: set[Action] = set()
         for ev in self.iter_events(args):
             if isinstance(ev, (OptionEvent, PositionalEvent)):
                 self._apply(target, ev.action, ev.values,
                             getattr(ev, 'option_string', None))
-                seen.add(ev.action)
             elif isinstance(ev, DefaultEvent):
                 if not hasattr(target, ev.action.dest):
                     setattr(target, ev.action.dest, ev.value)
@@ -393,14 +453,12 @@ class Parser:
         return target
 
     def _apply(self, target, action, values, option_string):
-        # default writer: one branch
         if action.nargs == 0:
             neg = bool(option_string) and option_string.startswith('--no-')
             setattr(target, action.dest, not neg)
             return
         setattr(target, action.dest, values)
 
-    # very minimal formatter — real one is step 2
     def format_help(self) -> str:
         lines = [f'usage: {self.prog}']
         if self.description:
