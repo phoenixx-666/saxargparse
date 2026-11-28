@@ -4,9 +4,22 @@ from ._action import Action, HelpAction, VersionAction
 from ._constants import ArgumentError
 from ._events import (
     StartEvent, OptionEvent, PositionalEvent, DefaultEvent,
-    HelpRequestedEvent, VersionRequestedEvent, ErrorEvent, EndEvent,
+    HelpRequestedEvent, VersionRequestedEvent,
+    ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
+    InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
+    UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
 from ._parser import Parser
+
+
+_ERROR_HOOKS = (
+    (AmbiguousOptionEvent,   'on_ambiguous_option'),
+    (WrongArgCountEvent,     'on_wrong_arg_count'),
+    (InvalidValueEvent,      'on_invalid_value'),
+    (DuplicateEvent,         'on_duplicate'),
+    (NoMatchEvent,           'on_no_match'),
+    (AtFileErrorEvent,       'on_at_file_error'),
+)
 
 
 # ------------------------------------------------------------- spec kinds
@@ -61,29 +74,21 @@ def _make_decorator(spec_cls, *args, **kwargs):
     spec = spec_cls(*args, **kwargs)
     def deco(target):
         if isinstance(target, _ActionMethod):
-            # Stacked decorator: prepend so list order == source order
-            # (top of source renders first).
-            target.specs.insert(0, spec)
+            target.specs.insert(0, spec)   # stacked: top of source renders first
             return target
         return _ActionMethod(target, [spec])
     return deco
 
 
 def argument(*args, **kwargs):
-    """Declarative add_argument; stackable; one body may back several
-    actions."""
     return _make_decorator(_ArgumentSpec, args, kwargs)
 
 
 def help(*option_strings, help_text=None):
-    """Declare a help action. Body (if any) fires on HelpRequestedEvent
-    before on_help's default."""
     return _make_decorator(_HelpSpec, option_strings, help_text)
 
 
 def version(*option_strings, version=None, help_text=None):
-    """Declare a version action. version= or handler.VERSION provides the
-    string."""
     return _make_decorator(_VersionSpec, option_strings, version, help_text)
 
 
@@ -99,18 +104,10 @@ def _collect_action_methods(cls):
 
 
 class SAXHandler:
-    """SAX consumer. `self.sink` is the destination for auto-bind (step 3);
-    step 1 writes `self.x` in method bodies — `sink is self` by default."""
-
     PROG: str | None = None
     DESCRIPTION: str | None = None
     EPILOG: str | None = None
     VERSION: str | None = None
-
-    # Policy flags for _walk's auto-add behaviour:
-    #   AUTO_HELP = True   → add '-h', '--help' if no @help declared
-    #   AUTO_HELP = False  → never auto-add (user is on their own)
-    #   VERSION = "x.y.z"  → add '--version' if no @version declared
     AUTO_HELP: bool = True
     EAGER_HELP: bool = True
 
@@ -120,39 +117,101 @@ class SAXHandler:
         self._parser: Parser | None = None
         self._action_methods: dict[Action, object] = {}
 
-    # hooks
+    # ---- lifecycle hooks --------------------------------------------------
     def on_start(self, ev: StartEvent) -> None: ...
     def on_end(self, ev: EndEvent) -> None: ...
-    def on_error(self, ev: ErrorEvent) -> None:
-        raise ArgumentError(ev.action, ev.message)
+
     def on_help(self, ev: HelpRequestedEvent) -> None:
         sys.stdout.write(self._parser.format_help())
         raise SystemExit(0)
+
     def on_version(self, ev: VersionRequestedEvent) -> None:
         sys.stdout.write((ev.version or '') + '\n')
         raise SystemExit(0)
 
+    def on_default(self, ev: DefaultEvent) -> None:
+        # Defaults do NOT dispatch to action methods; override here to see them.
+        pass
+
+    # ---- error hooks ------------------------------------------------------
+    # Base hook — the fallback for every ErrorEvent subclass. Raises by
+    # default, matching argparse.
+    def on_error(self, ev: ErrorEvent) -> None:
+        raise ArgumentError(ev.action, ev.message)
+
+    # Per-subclass hooks. All default to on_error; override one to handle
+    # only that kind without touching the rest.
+    def on_ambiguous_option(self, ev: AmbiguousOptionEvent) -> None:
+        self.on_error(ev)
+
+    def on_wrong_arg_count(self, ev: WrongArgCountEvent) -> None:
+        self.on_error(ev)
+
+    def on_invalid_value(self, ev: InvalidValueEvent) -> None:
+        self.on_error(ev)
+
+    def on_duplicate(self, ev: DuplicateEvent) -> None:
+        self.on_error(ev)
+
+    def on_no_match(self, ev: NoMatchEvent) -> None:
+        self.on_error(ev)
+
+    def on_at_file_error(self, ev: AtFileErrorEvent) -> None:
+        self.on_error(ev)
+
+    # ---- unknown-token hooks --------------------------------------------
+    # These fire for tokens that go into `extras`. Non-fatal by default;
+    # raise here if you want strictness.
+    def on_unknown_option(self, ev: UnknownOptionEvent) -> None:
+        pass
+
+    def on_unknown_positional(self, ev: UnknownPositionalEvent) -> None:
+        pass
+
+    # ---- dispatch ---------------------------------------------------------
     def _dispatch(self, ev) -> None:
-        if isinstance(ev, StartEvent):
-            self.on_start(ev); return
-        if isinstance(ev, EndEvent):
-            self.on_end(ev); return
+        # unknown notifications (not ErrorEvent)
+        if isinstance(ev, UnknownOptionEvent):
+            return self.on_unknown_option(ev)
+        if isinstance(ev, UnknownPositionalEvent):
+            return self.on_unknown_positional(ev)
+
+        # errors: specific hook first, then on_error fallback
         if isinstance(ev, ErrorEvent):
-            self.on_error(ev); return
+            for cls, hook_name in _ERROR_HOOKS:
+                if isinstance(ev, cls):
+                    return getattr(self, hook_name)(ev)
+            return self.on_error(ev)
 
-        method = self._action_methods.get(ev.action) \
-            if hasattr(ev, 'action') else None
-        if method is not None:
-            method(ev); return
+        # lifecycle
+        if isinstance(ev, StartEvent):
+            return self.on_start(ev)
+        if isinstance(ev, EndEvent):
+            return self.on_end(ev)
 
-        if isinstance(ev, HelpRequestedEvent):
-            self.on_help(ev); return
-        if isinstance(ev, VersionRequestedEvent):
-            self.on_version(ev); return
-        if isinstance(ev, (OptionEvent, PositionalEvent, DefaultEvent)):
-            return  # unbound; silently ignored (auto-bind lands in step 3)
+        # defaults: dedicated hook (NOT action methods)
+        if isinstance(ev, DefaultEvent):
+            return self.on_default(ev)
+
+        # help / version: user-declared @help/@version method first, then hook
+        if isinstance(ev, (HelpRequestedEvent, VersionRequestedEvent)):
+            method = self._action_methods.get(ev.action)
+            if method is not None:
+                return method(ev)
+            if isinstance(ev, HelpRequestedEvent):
+                return self.on_help(ev)
+            return self.on_version(ev)
+
+        # action events: method body if declared, else no-op
+        if isinstance(ev, (OptionEvent, PositionalEvent)):
+            method = self._action_methods.get(ev.action)
+            if method is not None:
+                method(ev)
+            return
+
         raise TypeError(f'unexpected event {type(ev).__name__}')
 
+    # ---- convenience ------------------------------------------------------
     def _compile(self, *, prog=None) -> Parser:
         if self._parser is not None:
             return self._parser
@@ -160,8 +219,6 @@ class SAXHandler:
             prog=prog or self.PROG,
             description=self.DESCRIPTION,
             epilog=self.EPILOG,
-            # _walk owns help/version lifecycle for handler mode; the
-            # raw Parser's auto-add would collide with @help / @version.
             add_help=False,
             eager_help=self.EAGER_HELP,
         )
@@ -183,10 +240,11 @@ class SAXHandler:
                 return 0
             if isinstance(code, int):
                 return code
-            return 1                            # string/bool code → failure
+            return 1
         if hasattr(self.sink, '__post_init__'):
             self.sink.__post_init__()
         return 0
+
 
 def _walk(handler: SAXHandler, parser: Parser) -> None:
     for m in _collect_action_methods(type(handler)):
@@ -195,8 +253,6 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
             action = spec.build(parser)
             handler._action_methods[action] = bound
 
-    # Scan parser._actions (not just what @help/@version built) so a
-    # manual `_walk(handler, preconfigured_parser)` doesn't double-add.
     if (handler.AUTO_HELP
             and not any(isinstance(a, HelpAction) for a in parser._actions)):
         parser.add_action(HelpAction(['-h', '--help']))

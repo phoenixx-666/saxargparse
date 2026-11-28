@@ -5,7 +5,10 @@ from ._constants import (
 from ._action import Action, HelpAction, VersionAction, make_action
 from ._events import (
     StartEvent, OptionEvent, PositionalEvent, DefaultEvent,
-    HelpRequestedEvent, VersionRequestedEvent, ErrorEvent, EndEvent, Event,
+    HelpRequestedEvent, VersionRequestedEvent,
+    ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
+    InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
+    UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
 from ._parser import Parser
 from ._handler import SAXHandler, argument, help, version

@@ -8,7 +8,10 @@ from ._constants import (
 from ._action import Action, HelpAction, VersionAction, make_action
 from ._events import (
     StartEvent, OptionEvent, PositionalEvent, DefaultEvent,
-    HelpRequestedEvent, VersionRequestedEvent, ErrorEvent, EndEvent,
+    HelpRequestedEvent, VersionRequestedEvent,
+    ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
+    InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
+    UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
 from ._recognizer import (
     _nargs_bounds, get_values, match_argument, match_arguments_partial,
@@ -265,7 +268,7 @@ class Parser:
             try:
                 args = self._read_args_from_files(args)
             except ArgumentError as err:
-                yield ErrorEvent(None, err.message)
+                yield AtFileErrorEvent(None, err.message)
                 yield EndEvent([])
                 return
 
@@ -305,7 +308,7 @@ class Parser:
             if isinstance(action, VersionAction):
                 yield VersionRequestedEvent(action, action.version); return
             if action.single and action in seen_actions:
-                yield ErrorEvent(action, 'may only be given once')
+                yield DuplicateEvent(action, 'may only be given once')
                 return
             seen_actions.add(action)
             if option_string is not None:
@@ -318,14 +321,20 @@ class Parser:
             opt_strings = {t[1] for t in tuples}
             if len(opt_strings) > 1:
                 matches = ', '.join(sorted(opt_strings))
-                yield ErrorEvent(None,
-                                 f'ambiguous option: {args[start]} '
-                                 f'could match {matches}')
+                yield AmbiguousOptionEvent(
+                    None,
+                    f'ambiguous option: {args[start]} could match {matches}',
+                    option_string=args[start],
+                    matches=tuple(sorted(opt_strings)),
+                )
                 return start + 1
             if tuples[0][0] is None:
-                extras.append(args[start]); return start + 1
+                extras.append(args[start])
+                yield UnknownOptionEvent(args[start])
+                return start + 1
 
-           # -------- single-handler path: use original argparse logic            if len(tuples) == 1:
+            # -------- single-handler path: use original argparse logic
+            if len(tuples) == 1:
                 action, option_string, sep, explicit = tuples[0]
                 action_tuples: list[tuple] = []
                 while True:
@@ -424,8 +433,9 @@ class Parser:
                     best = trial
 
             if best is None:
-                yield ErrorEvent(tuples[0][0],
-                                 f'{args[start]}: expected arguments')
+                yield NoMatchEvent(
+                    tuples[0][0],
+                    f'{args[start]}: expected arguments')
                 return start + 1
 
             arg_count, _, action, opt_string, raw = best
@@ -473,12 +483,17 @@ class Parser:
                     start = end; continue
                 start = end
             if start not in option_indices:
-                extras.extend(args[start:nxt])
+                strings = args[start:nxt]
+                extras.extend(strings)
+                for s in strings:
+                    yield UnknownPositionalEvent(s)
                 start = nxt
             start = yield from consume_optional(start)
 
         end = yield from consume_positionals(start)
-        extras.extend(args[end:])
+        for s in args[end:]:
+            extras.append(s)
+            yield UnknownPositionalEvent(s)
 
         for action in self._actions:
             if action in seen_actions or action.default is SUPPRESS:

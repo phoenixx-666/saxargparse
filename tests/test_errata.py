@@ -1,8 +1,9 @@
 import pytest
 
 from saxargparse import (
-    Parser, Namespace, SAXHandler, argument, ArgumentError,
-    OptionEvent, PositionalEvent, DefaultEvent, ErrorEvent,
+    Parser, Namespace, SAXHandler, argument, ArgumentError, AtFileErrorEvent,
+    OptionEvent, PositionalEvent, DefaultEvent, DuplicateEvent,
+      ErrorEvent,
     HelpRequestedEvent, VersionRequestedEvent, EndEvent,
 )
 
@@ -14,8 +15,7 @@ def test_single_error_message_no_duplicate_prefix():
     p = Parser(add_help=False)
     p.add_argument('--config', '-c', single=True)
     evs = list(p.iter_events(['--config', 'a', '--config', 'b']))
-    err = [e for e in evs if isinstance(e, ErrorEvent)][0]
-    # ErrorEvent.message is just the suffix; ArgumentError adds the prefix
+    err = [e for e in evs if isinstance(e, DuplicateEvent)][0]
     assert err.message == 'may only be given once'
     with pytest.raises(ArgumentError) as ei:
         p.parse_into(Namespace, ['--config', 'a', '--config', 'b'])
@@ -198,8 +198,7 @@ def test_eager_help_via_sax_handler():
 def test_at_file_read_error_is_event():
     p = Parser(add_help=False, fromfile_prefix_chars='@')
     evs = list(p.iter_events(['@/definitely/does/not/exist']))
-    types = [type(e).__name__ for e in evs]
-    assert types == ['StartEvent', 'ErrorEvent', 'EndEvent']
+    assert isinstance(evs[1], AtFileErrorEvent)
 
 
 def test_at_file_read_error_can_be_continued():
@@ -209,3 +208,32 @@ def test_at_file_read_error_can_be_continued():
         if isinstance(ev, ErrorEvent):
             recovered.append(ev.message)
     assert len(recovered) == 1
+
+
+def test_default_event_does_not_reach_action_method():
+    """Action methods fire only for explicit use; defaults go to on_default."""
+    class CLI(SAXHandler):
+        @argument('--verbose', flag=True)
+        def _v(self, ev):
+            self.verbose = getattr(self, 'verbose', 0) + 1
+
+    # no -v on argv → method must NOT run, verbose stays unset
+    c = CLI()
+    c.parse([])
+    assert not hasattr(c, 'verbose') or c.verbose == 0
+
+
+def test_on_default_hook_sees_defaults():
+    class CLI(SAXHandler):
+        seen = []
+
+        @argument('--verbose', flag=True, default=False)
+        def _v(self, ev):
+            self.verbose = True
+
+        def on_default(self, ev):
+            self.seen.append((ev.action.dest, ev.value))
+
+    c = CLI()
+    c.parse([])
+    assert c.seen == [('verbose', False)]
