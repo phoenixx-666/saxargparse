@@ -207,7 +207,13 @@ class Parser:
         else:
             args = list(args)
         if self.fromfile_prefix_chars is not None:
-            args = self._read_args_from_files(args)
+            try:
+                args = self._read_args_from_files(args)
+            except ArgumentError as err:
+                yield StartEvent(self)
+                yield ErrorEvent(None, err.message)
+                yield EndEvent([])
+                return
 
         # classify
         option_indices: dict[int, list] = {}
@@ -448,16 +454,27 @@ class Parser:
                 raise SystemExit(0)
             elif isinstance(ev, ErrorEvent):
                 raise ArgumentError(ev.action, ev.message)
+            elif isinstance(ev, EndEvent) and ev.extras:
+                raise ArgumentError(
+                    None,
+                    f'unrecognized arguments: {" ".join(ev.extras)}',
+                )
         if hasattr(target, '__post_init__'):
             target.__post_init__()
         return target
 
     def _apply(self, target, action, values, option_string):
-        if action.nargs == 0:
-            neg = bool(option_string) and option_string.startswith('--no-')
-            setattr(target, action.dest, not neg)
-            return
-        setattr(target, action.dest, values)
+        try:
+            if action.nargs == 0:
+                neg = bool(option_string) and option_string.startswith('--no-')
+                setattr(target, action.dest, not neg)
+            else:
+                setattr(target, action.dest, values)
+        except (AttributeError, TypeError) as exc:
+            raise ArgumentError(
+                action,
+                f'cannot set {action.dest!r} on {type(target).__name__}: {exc}',
+            ) from exc
 
     def format_help(self) -> str:
         lines = [f'usage: {self.prog}']

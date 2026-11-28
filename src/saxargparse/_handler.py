@@ -176,7 +176,11 @@ class SAXHandler:
         try:
             self.parse(argv)
         except SystemExit as e:
-            return e.code or 0
+            if (code := e.code) is None:
+                return 0
+            if isinstance(code, int):
+                return code
+            return 1   # string/bool code → failure, message already printed
         if hasattr(self.sink, '__post_init__'):
             self.sink.__post_init__()
         return 0
