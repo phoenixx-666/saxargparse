@@ -112,6 +112,7 @@ class SAXHandler:
     #   AUTO_HELP = False  → never auto-add (user is on their own)
     #   VERSION = "x.y.z"  → add '--version' if no @version declared
     AUTO_HELP: bool = True
+    EAGER_HELP: bool = True
 
     def __init__(self, sink=None, parent=None):
         self.parent = parent
@@ -162,6 +163,7 @@ class SAXHandler:
             # _walk owns help/version lifecycle for handler mode; the
             # raw Parser's auto-add would collide with @help / @version.
             add_help=False,
+            eager_help=self.EAGER_HELP,
         )
         _walk(self, parser)
         self._parser = parser
@@ -176,15 +178,15 @@ class SAXHandler:
         try:
             self.parse(argv)
         except SystemExit as e:
-            if (code := e.code) is None:
+            code = e.code
+            if code is None:
                 return 0
             if isinstance(code, int):
                 return code
-            return 1   # string/bool code → failure, message already printed
+            return 1                            # string/bool code → failure
         if hasattr(self.sink, '__post_init__'):
             self.sink.__post_init__()
         return 0
-
 
 def _walk(handler: SAXHandler, parser: Parser) -> None:
     for m in _collect_action_methods(type(handler)):
