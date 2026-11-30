@@ -342,13 +342,13 @@ class Parser:
                         try:
                             arg_count = match_argument(action, 'A')
                         except ArgumentError as err:
-                            yield ErrorEvent(action, err.message)
+                            yield WrongArgCountEvent(action, err.message)
                             return start + 1
                         chars = self.prefix_chars
                         if (arg_count == 0 and option_string[1] not in chars
                                 and explicit != ''):
                             if sep or explicit[0] in chars:
-                                yield ErrorEvent(
+                                yield WrongArgCountEvent(
                                     action,
                                     f'ignored explicit argument {explicit!r}')
                                 return start + 1
@@ -373,7 +373,7 @@ class Parser:
                                 (action, [explicit], option_string))
                             break
                         else:
-                            yield ErrorEvent(
+                            yield WrongArgCountEvent(
                                 action,
                                 f'ignored explicit argument {explicit!r}')
                             return start + 1
@@ -381,27 +381,26 @@ class Parser:
                         next_start = start + 1
                         try:
                             arg_count = match_argument(action,
-                                                       pattern[next_start:])
+                                                    pattern[next_start:])
                         except ArgumentError as err:
-                            yield ErrorEvent(action, err.message)
+                            yield WrongArgCountEvent(action, err.message)
                             return start + 1
                         stop = next_start + arg_count
                         action_tuples.append((action,
-                                              args[next_start:stop],
-                                              option_string))
+                                            args[next_start:stop],
+                                            option_string))
                         start = stop
                         break
                 for a, raw, opt in action_tuples:
                     try:
                         values = get_values(a, raw)
                     except ArgumentError as err:
-                        yield ErrorEvent(a, err.message); return start
+                        yield InvalidValueEvent(a, err.message); return start
                     if values is not SUPPRESS:
                         yield from fire(a, values, opt)
                 return start if explicit is None else start + 1
 
             # multi-handler: longest match, ties → source order
-
             best = None
             for order, (action, opt_string, sep, explicit) in enumerate(tuples):
                 if action is None:
@@ -442,7 +441,7 @@ class Parser:
             try:
                 values = get_values(action, raw)
             except ArgumentError as err:
-                yield ErrorEvent(action, err.message)
+                yield InvalidValueEvent(action, err.message)
                 return start + 1 + arg_count
             if values is not SUPPRESS:
                 yield from fire(action, values, opt_string)
@@ -465,7 +464,7 @@ class Parser:
                 try:
                     values = get_values(action, raw)
                 except ArgumentError as err:
-                    yield ErrorEvent(action, err.message); return start
+                    yield InvalidValueEvent(action, err.message); return start
                 if values is not SUPPRESS:
                     yield from fire(action, values)
             positionals[:] = positionals[len(counts):]
