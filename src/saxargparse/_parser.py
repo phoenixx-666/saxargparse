@@ -13,6 +13,7 @@ from ._events import (
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
+from ._formatter import HelpFormatter
 from ._recognizer import (
     _nargs_bounds, get_values, match_argument, match_arguments_partial,
     get_value,
@@ -20,11 +21,14 @@ from ._recognizer import (
 
 
 class Parser:
-    def __init__(self, prog=None, *, description=None, epilog=None,
-                 prefix_chars='-', fromfile_prefix_chars=None,
+    def __init__(self, prog=None, *, usage=None, description=None,
+                 epilog=None, prefix_chars='-', fromfile_prefix_chars=None,
                  argument_default=None, allow_abbrev=True,
-                 add_help=True, eager_help=True):
+                 add_help=True, eager_help=True,
+                 formatter_class=HelpFormatter,
+                 color=True):
         self.prog = prog or _prog_name()
+        self.usage = usage
         self.description = description
         self.epilog = epilog
         self.prefix_chars = prefix_chars
@@ -32,7 +36,9 @@ class Parser:
         self.argument_default = argument_default
         self.allow_abbrev = allow_abbrev
         self.add_help = add_help
-        self.eager_help = eager_help          # NEW
+        self.eager_help = eager_help
+        self.formatter_class = formatter_class
+        self.color = color
 
         self._actions: list[Action] = []
         self._option_string_actions: dict[str, list[Action]] = {}
@@ -551,15 +557,42 @@ class Parser:
             return
         setattr(target, action.dest, values)
 
-    def format_help(self) -> str:
-        lines = [f'usage: {self.prog}']
-        if self.description:
-            lines += ['', self.description]
-        if self._actions:
-            lines += ['', 'options:']
-            for action in self._actions:
-                if action.help is SUPPRESS or not action.option_strings:
-                    continue
-                names = ', '.join(action.option_strings)
-                lines.append(f'  {names:<24} {action.help or ""}')
-        return '\n'.join(lines) + '\n'
+    # ---------------------------------------------------------------- format
+    def _get_formatter(self, file=None):
+        formatter = self.formatter_class(prog=self.prog)
+        if hasattr(formatter, '_set_color'):
+            formatter._set_color(self.color, file=file)
+        return formatter
+
+    def format_usage(self, formatter=None):
+        if formatter is None:
+            formatter = self._get_formatter()
+        formatter.add_usage(self.usage, self._actions, [], None)
+        return formatter.format_help()
+
+    def format_help(self, formatter=None):
+        if formatter is None:
+            formatter = self._get_formatter()
+
+        # usage
+        formatter.add_usage(self.usage, self._actions, [], None)
+
+        # description
+        formatter.add_text(self.description)
+
+        # positional arguments section
+        positionals = [a for a in self._actions if not a.option_strings]
+        formatter.start_section('positional arguments')
+        formatter.add_arguments(positionals)
+        formatter.end_section()
+
+        # options section
+        optionals = [a for a in self._actions if a.option_strings]
+        formatter.start_section('options')
+        formatter.add_arguments(optionals)
+        formatter.end_section()
+
+        # epilog
+        formatter.add_text(self.epilog)
+
+        return formatter.format_help()

@@ -9,6 +9,7 @@ from ._events import (
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
+from ._formatter import HelpFormatter
 from ._parser import Parser
 
 
@@ -108,6 +109,9 @@ class SAXHandler:
     DESCRIPTION: str | None = None
     EPILOG: str | None = None
     VERSION: str | None = None
+    USAGE: str | None = None
+    FORMATTER: type[HelpFormatter] | None = None
+    COLOR: bool = True
     AUTO_HELP: bool = True
     EAGER_HELP: bool = True
 
@@ -217,10 +221,13 @@ class SAXHandler:
             return self._parser
         parser = Parser(
             prog=prog or self.PROG,
+            usage=self.USAGE,
             description=self.DESCRIPTION,
             epilog=self.EPILOG,
             add_help=False,
             eager_help=self.EAGER_HELP,
+            formatter_class=self.FORMATTER or HelpFormatter,
+            color=self.COLOR,
         )
         _walk(self, parser)
         self._parser = parser
@@ -247,16 +254,28 @@ class SAXHandler:
 
 
 def _walk(handler: SAXHandler, parser: Parser) -> None:
-    for m in _collect_action_methods(type(handler)):
+    methods = _collect_action_methods(type(handler))
+
+    # Pre-scan: does the user declare their own help / version?
+    has_user_help = any(
+        isinstance(spec, _HelpSpec)
+        for m in methods for spec in m.specs
+    )
+    has_user_version = any(
+        isinstance(spec, _VersionSpec)
+        for m in methods for spec in m.specs
+    )
+
+    # Auto-add help / version FIRST (argparse convention: -h first)
+    if handler.AUTO_HELP and not has_user_help:
+        parser.add_action(HelpAction(['-h', '--help']))
+    if handler.VERSION and not has_user_version:
+        parser.add_action(VersionAction(['--version'],
+                                        version=handler.VERSION))
+
+    # User actions, in class-body order
+    for m in methods:
         bound = m.func.__get__(handler)
         for spec in m.specs:
             action = spec.build(parser)
             handler._action_methods[action] = bound
-
-    if (handler.AUTO_HELP
-            and not any(isinstance(a, HelpAction) for a in parser._actions)):
-        parser.add_action(HelpAction(['-h', '--help']))
-
-    if (handler.VERSION
-            and not any(isinstance(a, VersionAction) for a in parser._actions)):
-        parser.add_action(VersionAction(['--version'], version=handler.VERSION))
