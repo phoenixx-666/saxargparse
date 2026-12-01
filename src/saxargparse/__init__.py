@@ -8,6 +8,7 @@ from ._events import (
     HelpRequestedEvent, VersionRequestedEvent,
     ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
+    RequiredMissingEvent, WarningEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
 from ._parser import Parser

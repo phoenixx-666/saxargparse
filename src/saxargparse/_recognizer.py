@@ -149,19 +149,10 @@ def check_value(action, value, *, suggest=True):
 
 
 def get_values(action, arg_strings):
-    # — verbatim from ._get_values; the OPTIONAL branch is unreachable now
-    #   (make_action rejects OPTIONAL), but kept as a defensive copy so a
-    #   future re-introduction of '?' is a one-line change.
-    if not arg_strings and action.nargs == OPTIONAL:
-        value = (getattr(action, 'const', None)
-                 if action.option_strings else action.default)
-        if isinstance(value, str) and value is not SUPPRESS:
-            value = get_value(action, value)
-        return value
     if (not arg_strings and action.nargs == ZERO_OR_MORE
             and not action.option_strings):
         return action.default if action.default is not None else []
-    if len(arg_strings) == 1 and action.nargs in (None, OPTIONAL):
+    if len(arg_strings) == 1 and action.nargs is None:
         arg_string, = arg_strings
         v = get_value(action, arg_string)
         check_value(action, v)

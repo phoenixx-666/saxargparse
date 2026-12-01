@@ -7,6 +7,7 @@ from ._events import (
     HelpRequestedEvent, VersionRequestedEvent,
     ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
+    RequiredMissingEvent, WarningEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
 from ._formatter import HelpFormatter
@@ -20,6 +21,7 @@ _ERROR_HOOKS = (
     (DuplicateEvent,         'on_duplicate'),
     (NoMatchEvent,           'on_no_match'),
     (AtFileErrorEvent,       'on_at_file_error'),
+    (RequiredMissingEvent,   'on_required_missing'),
 )
 
 
@@ -163,6 +165,12 @@ class SAXHandler:
     def on_at_file_error(self, ev: AtFileErrorEvent) -> None:
         self.on_error(ev)
 
+    def on_required_missing(self, ev: RequiredMissingEvent) -> None:
+        self.on_error(ev)
+
+    def on_warning(self, ev: WarningEvent) -> None:
+        sys.stderr.write(f'{self._parser.prog}: warning: {ev.message}\n')
+
     # ---- unknown-token hooks --------------------------------------------
     # These fire for tokens that go into `extras`. Non-fatal by default;
     # raise here if you want strictness.
@@ -179,6 +187,8 @@ class SAXHandler:
             return self.on_unknown_option(ev)
         if isinstance(ev, UnknownPositionalEvent):
             return self.on_unknown_positional(ev)
+        if isinstance(ev, WarningEvent):
+            return self.on_warning(ev)
 
         # errors: specific hook first, then on_error fallback
         if isinstance(ev, ErrorEvent):

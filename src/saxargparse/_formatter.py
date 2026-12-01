@@ -12,6 +12,7 @@ from gettext import gettext as _
 
 from ._constants import SUPPRESS
 from . import _colorize_backport as _colorize
+from ._recognizer import _nargs_bounds
 
 
 def _identity(value):
@@ -483,6 +484,10 @@ class HelpFormatter:
             result = '%s ...' % get_metavar(1)
         elif action.nargs == SUPPRESS:
             result = ''
+        elif isinstance(action.nargs, str) and (
+                action.nargs.endswith('+') or '-' in action.nargs):
+            lo, hi = _nargs_bounds(action.nargs)
+            result = self._format_nargs_range(lo, hi, get_metavar)
         else:
             try:
                 formats = ['%s' for _ in range(action.nargs)]
@@ -490,6 +495,23 @@ class HelpFormatter:
                 raise ValueError("invalid nargs value") from None
             result = ' '.join(formats) % get_metavar(action.nargs)
         return result
+
+    def _format_nargs_range(self, lo, hi, get_metavar):
+        parts: list[str] = []
+        if lo > 0:
+            parts.extend(get_metavar(lo))
+        if hi is None:
+            if lo == 0:
+                return '[%s ...]' % get_metavar(1)[0]
+            parts.append('[%s ...]' % get_metavar(1)[0])
+        else:
+            extra = hi - lo
+            if extra > 0:
+                inner = '[%s]' % get_metavar(1)[0]
+                for _ in range(extra - 1):
+                    inner = '[%s %s]' % (get_metavar(1)[0], inner)
+                parts.append(inner)
+        return ' '.join(parts)
 
     def _expand_help(self, action):
         help_string = str(self._get_help_string(action))

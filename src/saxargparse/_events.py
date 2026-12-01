@@ -77,6 +77,11 @@ class AtFileErrorEvent(ErrorEvent):
     pass
 
 
+@dataclass(frozen=True, slots=True)
+class RequiredMissingEvent(ErrorEvent):
+    actions: tuple[Action, ...] = ()
+
+
 # ---- non-fatal notifications ---------------------------------------------
 @dataclass(frozen=True, slots=True)
 class UnknownOptionEvent:
@@ -86,6 +91,12 @@ class UnknownOptionEvent:
 @dataclass(frozen=True, slots=True)
 class UnknownPositionalEvent:
     token: str
+
+
+@dataclass(frozen=True, slots=True)
+class WarningEvent:
+    action: Action | None
+    message: str
 
 
 # ---- end -----------------------------------------------------------------
@@ -99,6 +110,7 @@ Event = (
     | HelpRequestedEvent | VersionRequestedEvent
     | ErrorEvent | AmbiguousOptionEvent | WrongArgCountEvent
     | InvalidValueEvent | DuplicateEvent | NoMatchEvent | AtFileErrorEvent
-    | UnknownOptionEvent | UnknownPositionalEvent
+    | RequiredMissingEvent
+    | WarningEvent | UnknownOptionEvent | UnknownPositionalEvent
     | EndEvent
 )

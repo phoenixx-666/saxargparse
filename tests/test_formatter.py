@@ -242,3 +242,35 @@ def test_raw_description_formatter():
 
     out = _help(CLI)
     assert 'Line 1\nLine 2\nLine 3' in out
+
+
+def test_nargs_range_0_1():
+    class CLI(SAXHandler):
+        PROG = 'tool'
+
+        @argument('files', nargs='0-1', metavar='F')
+        def _f(self, ev): ...
+
+    # 0-1 renders identically to '?' positional: [F]
+    assert '[F]' in _help(CLI)
+
+
+def test_nargs_range_2_plus():
+    class CLI(SAXHandler):
+        PROG = 'tool'
+
+        @argument('files', nargs='2+', metavar='F')
+        def _f(self, ev): ...
+
+    # usage shows F F [F ...]
+    assert 'F F [F ...]' in _help(CLI)
+
+
+def test_nargs_range_2_4():
+    class CLI(SAXHandler):
+        PROG = 'tool'
+
+        @argument('files', nargs='2-4', metavar='F')
+        def _f(self, ev): ...
+
+    assert 'F F [F [F]]' in _help(CLI)

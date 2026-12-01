@@ -11,6 +11,7 @@ from ._events import (
     HelpRequestedEvent, VersionRequestedEvent,
     ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
+    RequiredMissingEvent, WarningEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
 from ._formatter import HelpFormatter
@@ -108,10 +109,9 @@ class Parser:
         nargs = kwargs.get('nargs')
         if nargs == 0:
             raise ValueError('nargs for positionals must be != 0')
-        if nargs not in (OPTIONAL, ZERO_OR_MORE, REMAINDER, SUPPRESS):
-            if not (isinstance(nargs, str)
-                    and (nargs.endswith('+') or '-' in nargs)):
-                kwargs['required'] = True
+        lo, _ = _nargs_bounds(nargs)
+        if lo > 0:
+            kwargs['required'] = True
         return dict(kwargs, dest=dest, option_strings=[])
 
     def _get_optional_kwargs(self, *args, **kwargs):
@@ -307,6 +307,7 @@ class Parser:
 
         extras: list[str] = []
         seen_actions: set[Action] = set()
+        warned: set[tuple[Action, str]] = set()
 
         def fire(action, values, option_string=None):
             if isinstance(action, HelpAction):
@@ -316,6 +317,15 @@ class Parser:
             if action.single and action in seen_actions:
                 yield DuplicateEvent(action, 'may only be given once')
                 return
+            if action.deprecated:
+                key = option_string or action.dest
+                if (action, key) not in warned:
+                    warned.add((action, key))
+                    if option_string:
+                        msg = f"option '{option_string}' is deprecated"
+                    else:
+                        msg = f"argument '{action.dest}' is deprecated"
+                    yield WarningEvent(action, msg)
             seen_actions.add(action)
             if option_string is not None:
                 yield OptionEvent(action, option_string, values)
@@ -508,6 +518,16 @@ class Parser:
                 value = get_value(action, value)
             yield DefaultEvent(action, value)
 
+        missing = [a for a in self._actions
+                   if a.required and a not in seen_actions]
+        if missing:
+            names = ', '.join(_get_action_name(a) for a in missing)
+            yield RequiredMissingEvent(
+                None,
+                f'the following arguments are required: {names}',
+                actions=tuple(missing),
+            )
+
         yield EndEvent(extras)
 
     # ---------------------------------------------------------------- fold
@@ -538,6 +558,8 @@ class Parser:
             elif isinstance(ev, VersionRequestedEvent):
                 sys.stdout.write((ev.version or '') + '\n')
                 raise SystemExit(0)
+            elif isinstance(ev, WarningEvent):
+                sys.stderr.write(f'{self.prog}: warning: {ev.message}\n')
             elif isinstance(ev, ErrorEvent):
                 raise ArgumentError(ev.action, ev.message)
             elif isinstance(ev, EndEvent) and ev.extras:
