@@ -11,7 +11,7 @@ from ._events import (
     RequiredMissingEvent, WarningEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
-from ._parser import Parser
+from ._parser import Parser, ArgGroup
 from ._handler import SAXHandler, argument, help, version
 
 __all__ = [

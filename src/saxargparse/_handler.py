@@ -27,15 +27,15 @@ _ERROR_HOOKS = (
 
 # ------------------------------------------------------------- spec kinds
 class _Spec:
-    def build(self, parser: Parser) -> Action: ...
+    def build(self, parser: Parser, group: str | None = None) -> Action: ...
 
 
 class _ArgumentSpec(_Spec):
     def __init__(self, args, kwargs):
         self.args, self.kwargs = args, kwargs
 
-    def build(self, parser):
-        return parser.add_argument(*self.args, **self.kwargs)
+    def build(self, parser, group=None):
+        return parser.add_argument(*self.args, _group=group, **self.kwargs)
 
 
 class _HelpSpec(_Spec):
@@ -43,7 +43,9 @@ class _HelpSpec(_Spec):
         self.option_strings = option_strings
         self.help_text = help_text
 
-    def build(self, parser):
+    def build(self, parser, group=None):
+        if group is not None:
+            raise ValueError('@help cannot be used inside an arg group')
         return parser.add_action(
             HelpAction(self.option_strings, help=self.help_text))
 
@@ -54,10 +56,22 @@ class _VersionSpec(_Spec):
         self.version = version
         self.help_text = help_text
 
-    def build(self, parser):
+    def build(self, parser, group=None):
+        if group is not None:
+            raise ValueError('@version cannot be used inside an arg group')
         return parser.add_action(
             VersionAction(self.option_strings,
                           version=self.version, help=self.help_text))
+
+
+class _ArgGroupSpec:
+    def __init__(self, name, *, id=None, title=None, description=None):
+        if name is None:
+            raise ValueError('arg_group requires a name')
+        self.name = name
+        self.id = id if id is not None else name
+        self.title = title            # None → falls back to name at creation
+        self.description = description
 
 
 # ---------------------------------------------------------------- descriptor
@@ -65,8 +79,14 @@ class _ActionMethod:
     def __init__(self, func, specs=None):
         self.func = func
         self.specs: list[_Spec] = specs or []
+        self.owner = None
+        self.name = None
+        self.tagged_group: _ArgGroupSpec | None = None
+        self.begin_group: _ArgGroupSpec | None = None
+        self.end_group: bool = False
 
     def __set_name__(self, owner, name):
+        self.owner = owner
         self.name = name
 
     def __get__(self, obj, objtype=None):
@@ -93,6 +113,66 @@ def help(*option_strings, help_text=None):
 
 def version(*option_strings, version=None, help_text=None):
     return _make_decorator(_VersionSpec, option_strings, version, help_text)
+
+
+def _apply_arg_group_tag(target, spec):
+    if isinstance(target, _ActionMethod):
+        if target.tagged_group is not None:
+            raise ValueError(
+                f'{target.func.__qualname__}: @arg_group specified twice')
+        if target.begin_group is not None or target.end_group:
+            raise ValueError(
+                f'{target.func.__qualname__}: @arg_group cannot coexist '
+                f'with @arg_group.begin/end on the same method')
+        target.tagged_group = spec
+        return target
+    m = _ActionMethod(target)
+    m.tagged_group = spec
+    return m
+
+
+def arg_group(name, *, id=None, title=None, description=None):
+    spec = _ArgGroupSpec(name, id=id, title=title, description=description)
+    return lambda target: _apply_arg_group_tag(target, spec)
+
+
+def _arg_group_begin(name, *, id=None, title=None, description=None):
+    spec = _ArgGroupSpec(name, id=id, title=title, description=description)
+    def deco(target):
+        if not isinstance(target, _ActionMethod):
+            raise TypeError(
+                '@arg_group.begin must stack above @argument / @positional')
+        if target.begin_group is not None:
+            raise ValueError(
+                f'{target.func.__qualname__}: @arg_group.begin specified twice')
+        if target.tagged_group is not None or target.end_group:
+            raise ValueError(
+                f'{target.func.__qualname__}: @arg_group.begin cannot coexist '
+                f'with @arg_group / @arg_group.end on the same method')
+        target.begin_group = spec
+        return target
+    return deco
+
+
+def _arg_group_end():
+    def deco(target):
+        if not isinstance(target, _ActionMethod):
+            raise TypeError(
+                '@arg_group.end must stack above @argument / @positional')
+        if target.end_group:
+            raise ValueError(
+                f'{target.func.__qualname__}: @arg_group.end specified twice')
+        if target.tagged_group is not None or target.begin_group is not None:
+            raise ValueError(
+                f'{target.func.__qualname__}: @arg_group.end cannot coexist '
+                f'with @arg_group / @arg_group.begin on the same method')
+        target.end_group = True
+        return target
+    return deco
+
+
+arg_group.begin = _arg_group_begin
+arg_group.end = _arg_group_end
 
 
 def _collect_action_methods(cls):
@@ -266,7 +346,7 @@ class SAXHandler:
 def _walk(handler: SAXHandler, parser: Parser) -> None:
     methods = _collect_action_methods(type(handler))
 
-    # Pre-scan: does the user declare their own help / version?
+    # ---- Auto-help / auto-version (first, argparse order)
     has_user_help = any(
         isinstance(spec, _HelpSpec)
         for m in methods for spec in m.specs
@@ -275,17 +355,116 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
         isinstance(spec, _VersionSpec)
         for m in methods for spec in m.specs
     )
-
-    # Auto-add help / version FIRST (argparse convention: -h first)
     if handler.AUTO_HELP and not has_user_help:
         parser.add_action(HelpAction(['-h', '--help']))
     if handler.VERSION and not has_user_version:
         parser.add_action(VersionAction(['--version'],
                                         version=handler.VERSION))
 
-    # User actions, in class-body order
+    # ---- Pass 1: resolve group definitions + per-method membership
+    defs: dict[str, _ArgGroupSpec] = {}
+    modes: dict[str, str] = {}                 # id -> 'tag' | 'begin'
+    membership: dict[int, str | None] = {}     # id(_ActionMethod) -> group id
+    name_to_id: dict[str, str] = {}
+
+    def resolve(spec: _ArgGroupSpec, mode: str) -> str:
+        """Returns the resolved group id. Creates the spec-def if new."""
+        # 1) id lookup
+        if spec.id in defs:
+            existing = defs[spec.id]
+        # 2) name lookup
+        elif spec.name in name_to_id:
+            existing = defs[name_to_id[spec.name]]
+        else:
+            # new group
+            defs[spec.id] = spec
+            modes[spec.id] = mode
+            name_to_id[spec.name] = spec.id
+            return spec.id
+
+        # existing group: validate mode + title/description consistency
+        if modes[existing.id] == 'tag' and mode == 'begin':
+            raise ValueError(
+                f'arg group {existing.id!r} was created via @arg_group.'
+                f'{modes[existing.id]}; cannot be used via @arg_group.{mode}')
+        if spec.name != existing.name and spec.name != spec.id:
+            raise ValueError(
+                f'arg group {existing.id!r}: conflicting names '
+                f'({existing.name!r} vs {spec.name!r})')
+        if spec.title is not None and spec.title != existing.title:
+            if existing.title != existing.name:
+                raise ValueError(
+                    f'arg group {existing.id!r}: conflicting titles '
+                    f'({existing.title!r} vs {spec.title!r})')
+            existing.title = spec.title
+        if spec.description is not None:
+            if existing.description is None:
+                existing.description = spec.description
+            elif existing.description != spec.description:
+                raise ValueError(
+                    f'arg group {existing.id!r}: conflicting descriptions '
+                    f'({existing.description!r} vs {spec.description!r})')
+        return existing.id
+
+    current: str | None = None
+    current_owner = None
+    last_owner = None
+
+    for m in methods:
+        # class boundary auto-closes any open bracket
+        if last_owner is not None and m.owner is not last_owner:
+            current = None
+            current_owner = None
+        last_owner = m.owner
+
+        if m.begin_group is not None:
+            gid = resolve(m.begin_group, 'begin')
+            current = gid
+            current_owner = m.owner
+
+        if m.tagged_group is not None:
+            if current is not None:
+                raise ValueError(
+                    f'{m.func.__qualname__}: @arg_group cannot be used '
+                    f'inside an open @arg_group.begin span')
+            gid = resolve(m.tagged_group, 'tag')
+            membership[id(m)] = gid
+        elif current is not None:
+            membership[id(m)] = current
+        else:
+            membership[id(m)] = None
+
+        if m.end_group:
+            if current is None:
+                raise ValueError(
+                    f'{m.func.__qualname__}: @arg_group.end with no '
+                    f'matching @arg_group.begin')
+            current = None
+            current_owner = None
+
+    if current is not None:
+        if current_owner is not type(handler):
+            # bracket was opened in a base class; class boundary
+            # closes it (semantically identical to the mid-loop close)
+            pass
+        else:
+            raise ValueError(
+                f'unclosed @arg_group.begin({current!r}): add '
+                f'@arg_group.end() or let the class boundary close it')
+
+    # ---- Pass 2: create groups in the parser (first-appearance order)
+    for gid, spec in defs.items():
+        parser.add_arg_group(
+            id=gid,
+            name=spec.name if spec.name != gid else None,
+            title=spec.title,
+            description=spec.description,
+        )
+
+    # ---- Pass 3: register actions, routed to their group
     for m in methods:
         bound = m.func.__get__(handler)
+        gid = membership[id(m)]
         for spec in m.specs:
-            action = spec.build(parser)
+            action = spec.build(parser, group=gid)
             handler._action_methods[action] = bound

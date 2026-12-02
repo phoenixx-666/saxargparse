@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 import re
 import sys
 
@@ -19,6 +20,15 @@ from ._recognizer import (
     _nargs_bounds, get_values, match_argument, match_arguments_partial,
     get_value,
 )
+
+
+@dataclass
+class ArgGroup:
+    id: str
+    name: str
+    title: str
+    description: str | None = None
+    actions: list['Action'] = field(default_factory=list)
 
 
 class Parser:
@@ -47,11 +57,21 @@ class Parser:
         self._negative_number_matcher = re.compile(r'-\.?\d')
         self._has_negative_number_optionals: list[bool] = []
 
+        self._arg_groups: dict[str, ArgGroup] = {
+            '__positionals__': ArgGroup(
+                id='__positionals__', name='positional arguments',
+                title='positional arguments'),
+            '__options__': ArgGroup(
+                id='__options__', name='options', title='options'),
+        }
+        self._arg_group_name_index: dict[str, str] = {}   # name -> id (user groups only)
+        self._arg_group_order: list[str] = ['__positionals__', '__options__']
+
         if add_help:
             self.add_action(HelpAction(['-h', '--help']))
 
     # ---------------------------------------------------------------- add
-    def add_argument(self, *args, **kwargs) -> Action:
+    def add_argument(self, *args, _group=None, **kwargs) -> Action:
         if 'action' in kwargs:
             raise TypeError(
                 "'action=' is not supported: one value kind. For flags "
@@ -79,9 +99,9 @@ class Parser:
             elif self.argument_default is not None:
                 kwargs['default'] = self.argument_default
 
-        return self.add_action(make_action(**kwargs))
+        return self.add_action(make_action(**kwargs), group=_group)
 
-    def add_action(self, action: Action) -> Action:
+    def add_action(self, action: Action, *, group: str | None = None) -> Action:
         if not action.option_strings and action.nargs == 0:
             raise ValueError('nargs=0 / flag=True is invalid for '
                              'positional arguments')
@@ -100,7 +120,37 @@ class Parser:
             if self._negative_number_matcher.match(opt):
                 if not self._has_negative_number_optionals:
                     self._has_negative_number_optionals.append(True)
+        if group is None:
+            key = '__options__' if action.option_strings else '__positionals__'
+        else:
+            if group not in self._arg_groups:
+                raise ValueError(f'unknown arg group id {group!r}')
+            key = group
+        self._arg_groups[key].actions.append(action)
         return action
+
+    def add_arg_group(self, *, id, name=None, title=None,
+                      description=None) -> ArgGroup:
+        if not id:
+            raise ValueError('arg group id is required')
+        if id in self._arg_groups:
+            raise ValueError(f'duplicate arg group id {id!r}')
+        if id.startswith('__') and id.endswith('__'):
+            raise ValueError(
+                'arg group ids starting and ending with __ are reserved')
+        if name is not None and name in self._arg_group_name_index:
+            raise ValueError(f'duplicate arg group name {name!r}')
+        group = ArgGroup(
+            id=id,
+            name=name if name is not None else id,
+            title=title if title is not None else (name if name is not None else id),
+            description=description,
+        )
+        self._arg_groups[id] = group
+        if name is not None:
+            self._arg_group_name_index[name] = id
+        self._arg_group_order.append(id)
+        return group
 
     # ---- copy helpers
     def _get_positional_kwargs(self, dest, **kwargs):
@@ -602,17 +652,13 @@ class Parser:
         # description
         formatter.add_text(self.description)
 
-        # positional arguments section
-        positionals = [a for a in self._actions if not a.option_strings]
-        formatter.start_section('positional arguments')
-        formatter.add_arguments(positionals)
-        formatter.end_section()
-
-        # options section
-        optionals = [a for a in self._actions if a.option_strings]
-        formatter.start_section('options')
-        formatter.add_arguments(optionals)
-        formatter.end_section()
+        for gid in self._arg_group_order:
+            group = self._arg_groups[gid]
+            formatter.start_section(group.title)
+            if group.description:
+                formatter.add_text(group.description)
+            formatter.add_arguments(group.actions)
+            formatter.end_section()
 
         # epilog
         formatter.add_text(self.epilog)
