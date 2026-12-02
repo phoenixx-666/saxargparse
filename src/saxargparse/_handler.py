@@ -131,48 +131,63 @@ def _apply_arg_group_tag(target, spec):
     return m
 
 
-def arg_group(name, *, id=None, title=None, description=None):
-    spec = _ArgGroupSpec(name, id=id, title=title, description=description)
-    return lambda target: _apply_arg_group_tag(target, spec)
+class _ArgGroupNamespace:
+    """Namespace for @arg_group decorators.
+
+    Three entry points:
+
+        @arg_group(name, ...)         — tag the decorated action into a group
+        @arg_group.begin(name, ...)   — open a bracket; subsequent actions join
+        @arg_group.end()              — close the current bracket
+    """
+
+    __name__ = 'arg_group'
+
+    def __call__(self, name, *, id=None, title=None, description=None):
+        spec = _ArgGroupSpec(name, id=id, title=title, description=description)
+        def deco(target):
+            return _apply_arg_group_tag(target, spec)
+        return deco
+
+    def begin(self, name, *, id=None, title=None, description=None):
+        spec = _ArgGroupSpec(name, id=id, title=title, description=description)
+        def deco(target):
+            if not isinstance(target, _ActionMethod):
+                raise TypeError(
+                    '@arg_group.begin must stack above @argument / @positional')
+            if target.begin_group is not None:
+                raise ValueError(
+                    f'{target.func.__qualname__}: '
+                    f'@arg_group.begin specified twice')
+            if target.tagged_group is not None or target.end_group:
+                raise ValueError(
+                    f'{target.func.__qualname__}: @arg_group.begin cannot '
+                    f'coexist with @arg_group / @arg_group.end on the same '
+                    f'method')
+            target.begin_group = spec
+            return target
+        return deco
+
+    def end(self):
+        def deco(target):
+            if not isinstance(target, _ActionMethod):
+                raise TypeError(
+                    '@arg_group.end must stack above @argument / @positional')
+            if target.end_group:
+                raise ValueError(
+                    f'{target.func.__qualname__}: '
+                    f'@arg_group.end specified twice')
+            if target.tagged_group is not None or target.begin_group is not None:
+                raise ValueError(
+                    f'{target.func.__qualname__}: @arg_group.end cannot '
+                    f'coexist with @arg_group / @arg_group.begin on the same '
+                    f'method')
+            target.end_group = True
+            return target
+        return deco
 
 
-def _arg_group_begin(name, *, id=None, title=None, description=None):
-    spec = _ArgGroupSpec(name, id=id, title=title, description=description)
-    def deco(target):
-        if not isinstance(target, _ActionMethod):
-            raise TypeError(
-                '@arg_group.begin must stack above @argument / @positional')
-        if target.begin_group is not None:
-            raise ValueError(
-                f'{target.func.__qualname__}: @arg_group.begin specified twice')
-        if target.tagged_group is not None or target.end_group:
-            raise ValueError(
-                f'{target.func.__qualname__}: @arg_group.begin cannot coexist '
-                f'with @arg_group / @arg_group.end on the same method')
-        target.begin_group = spec
-        return target
-    return deco
-
-
-def _arg_group_end():
-    def deco(target):
-        if not isinstance(target, _ActionMethod):
-            raise TypeError(
-                '@arg_group.end must stack above @argument / @positional')
-        if target.end_group:
-            raise ValueError(
-                f'{target.func.__qualname__}: @arg_group.end specified twice')
-        if target.tagged_group is not None or target.begin_group is not None:
-            raise ValueError(
-                f'{target.func.__qualname__}: @arg_group.end cannot coexist '
-                f'with @arg_group / @arg_group.begin on the same method')
-        target.end_group = True
-        return target
-    return deco
-
-
-arg_group.begin = _arg_group_begin
-arg_group.end = _arg_group_end
+arg_group = _ArgGroupNamespace()
 
 
 def _collect_action_methods(cls):
