@@ -82,6 +82,20 @@ class RequiredMissingEvent(ErrorEvent):
     actions: tuple[Action, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class MutexViolationEvent(ErrorEvent):
+    prior: Action | None = None
+    group_id: str = ''
+    group_name: str | None = None
+    offender_event: OptionEvent | PositionalEvent | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MutexRequiredEvent(RequiredMissingEvent):
+    group_id: str = ''
+    group_name: str | None = None
+
+
 # ---- non-fatal notifications ---------------------------------------------
 @dataclass(frozen=True, slots=True)
 class UnknownOptionEvent:
@@ -110,7 +124,7 @@ Event = (
     | HelpRequestedEvent | VersionRequestedEvent
     | ErrorEvent | AmbiguousOptionEvent | WrongArgCountEvent
     | InvalidValueEvent | DuplicateEvent | NoMatchEvent | AtFileErrorEvent
-    | RequiredMissingEvent
+    | RequiredMissingEvent | MutexViolationEvent | MutexRequiredEvent
     | WarningEvent | UnknownOptionEvent | UnknownPositionalEvent
     | EndEvent
 )

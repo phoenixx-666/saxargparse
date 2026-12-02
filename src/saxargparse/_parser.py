@@ -12,7 +12,8 @@ from ._events import (
     HelpRequestedEvent, VersionRequestedEvent,
     ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
-    RequiredMissingEvent, WarningEvent,
+    RequiredMissingEvent, MutexViolationEvent, MutexRequiredEvent,
+    WarningEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
 from ._formatter import HelpFormatter
@@ -29,6 +30,19 @@ class ArgGroup:
     title: str
     description: str | None = None
     actions: list['Action'] = field(default_factory=list)
+
+
+@dataclass
+class MutexGroup:
+    id: str
+    name: str | None
+    required: bool
+    arg_group_id: str | None = None
+    actions: list['Action'] = field(default_factory=list)
+
+    @property
+    def _group_actions(self) -> list['Action']:
+        return self.actions
 
 
 class Parser:
@@ -66,12 +80,13 @@ class Parser:
         }
         self._arg_group_name_index: dict[str, str] = {}   # name -> id (user groups only)
         self._arg_group_order: list[str] = ['__positionals__', '__options__']
+        self._mutex_groups: dict[str, MutexGroup] = {}
 
         if add_help:
             self.add_action(HelpAction(['-h', '--help']))
 
     # ---------------------------------------------------------------- add
-    def add_argument(self, *args, _group=None, **kwargs) -> Action:
+    def add_argument(self, *args, _group=None, _mutex=None, **kwargs) -> Action:
         if 'action' in kwargs:
             raise TypeError(
                 "'action=' is not supported: one value kind. For flags "
@@ -99,9 +114,10 @@ class Parser:
             elif self.argument_default is not None:
                 kwargs['default'] = self.argument_default
 
-        return self.add_action(make_action(**kwargs), group=_group)
+        return self.add_action(make_action(**kwargs), group=_group, mutex=_mutex)
 
-    def add_action(self, action: Action, *, group: str | None = None) -> Action:
+    def add_action(self, action: Action, *, group: str | None = None,
+                   mutex: str | None = None) -> Action:
         if not action.option_strings and action.nargs == 0:
             raise ValueError('nargs=0 / flag=True is invalid for '
                              'positional arguments')
@@ -127,6 +143,11 @@ class Parser:
                 raise ValueError(f'unknown arg group id {group!r}')
             key = group
         self._arg_groups[key].actions.append(action)
+        if mutex is not None:
+            mg = self._mutex_groups.get(mutex)
+            if mg is None:
+                raise ValueError(f'unknown mutex group id {mutex!r}')
+            mg.actions.append(action)
         return action
 
     def add_arg_group(self, *, id, name=None, title=None,
@@ -151,6 +172,22 @@ class Parser:
             self._arg_group_name_index[name] = id
         self._arg_group_order.append(id)
         return group
+
+    def add_mutex_group(self, *, id, name=None, required=False,
+                        arg_group_id=None) -> MutexGroup:
+        if not id:
+            raise ValueError('mutex group id is required')
+        if id in self._mutex_groups:
+            raise ValueError(f'duplicate mutex group id {id!r}')
+        if arg_group_id is not None and arg_group_id not in self._arg_groups:
+            raise ValueError(
+                f'unknown arg group id {arg_group_id!r} for mutex group')
+        mg = MutexGroup(
+            id=id, name=name, required=required,
+            arg_group_id=arg_group_id,
+        )
+        self._mutex_groups[id] = mg
+        return mg
 
     # ---- copy helpers
     def _get_positional_kwargs(self, dest, **kwargs):
@@ -359,6 +396,13 @@ class Parser:
         seen_actions: set[Action] = set()
         warned: set[tuple[Action, str]] = set()
 
+        # Build mutex maps
+        mutex_of: dict[Action, MutexGroup] = {}
+        for mg in self._mutex_groups.values():
+            for a in mg.actions:
+                mutex_of[a] = mg
+        mutex_used: dict[str, Action] = {}       # mg id -> Action that fired
+
         def fire(action, values, option_string=None):
             if isinstance(action, HelpAction):
                 yield HelpRequestedEvent(action); return
@@ -367,6 +411,29 @@ class Parser:
             if action.single and action in seen_actions:
                 yield DuplicateEvent(action, 'may only be given once')
                 return
+
+            # Mutex violation check
+            mg = mutex_of.get(action)
+            if mg is not None:
+                prior = mutex_used.get(mg.id)
+                if prior is not None and prior is not action:
+                    name_part = (f' (mutually exclusive group: {mg.name!r})'
+                                 if mg.name else '')
+                    msg = (f'not allowed with argument '
+                           f'{_get_action_name(prior)}{name_part}')
+                    wrapped = (OptionEvent(action, option_string, values)
+                               if option_string is not None
+                               else PositionalEvent(action, values))
+                    yield MutexViolationEvent(
+                        action, msg,
+                        prior=prior,
+                        group_id=mg.id,
+                        group_name=mg.name,
+                        offender_event=wrapped,
+                    )
+                    return
+                mutex_used[mg.id] = action
+
             if action.deprecated:
                 key = option_string or action.dest
                 if (action, key) not in warned:
@@ -578,6 +645,19 @@ class Parser:
                 actions=tuple(missing),
             )
 
+        for mg in self._mutex_groups.values():
+            if mg.required and mg.id not in mutex_used:
+                visible = [a for a in mg.actions if a.help is not SUPPRESS]
+                names = ', '.join(_get_action_name(a) for a in visible)
+                name_part = f' (group: {mg.name!r})' if mg.name else ''
+                yield MutexRequiredEvent(
+                    None,
+                    f'one of the arguments {names} is required{name_part}',
+                    group_id=mg.id,
+                    group_name=mg.name,
+                    actions=tuple(visible),
+                )
+
         yield EndEvent(extras)
 
     # ---------------------------------------------------------------- fold
@@ -639,7 +719,8 @@ class Parser:
     def format_usage(self, formatter=None):
         if formatter is None:
             formatter = self._get_formatter()
-        formatter.add_usage(self.usage, self._actions, [], None)
+        formatter.add_usage(self.usage, self._actions,
+                            list(self._mutex_groups.values()), None)
         return formatter.format_help()
 
     def format_help(self, formatter=None):
@@ -647,7 +728,8 @@ class Parser:
             formatter = self._get_formatter()
 
         # usage
-        formatter.add_usage(self.usage, self._actions, [], None)
+        formatter.add_usage(self.usage, self._actions,
+                            list(self._mutex_groups.values()), None)
 
         # description
         formatter.add_text(self.description)

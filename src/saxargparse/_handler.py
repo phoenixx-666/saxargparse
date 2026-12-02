@@ -7,7 +7,8 @@ from ._events import (
     HelpRequestedEvent, VersionRequestedEvent,
     ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
-    RequiredMissingEvent, WarningEvent,
+    RequiredMissingEvent, MutexViolationEvent, MutexRequiredEvent,
+    WarningEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
 from ._formatter import HelpFormatter
@@ -21,21 +22,25 @@ _ERROR_HOOKS = (
     (DuplicateEvent,         'on_duplicate'),
     (NoMatchEvent,           'on_no_match'),
     (AtFileErrorEvent,       'on_at_file_error'),
+    (MutexViolationEvent,    'on_mutex_violation'),
+    (MutexRequiredEvent,     'on_required_missing'),
     (RequiredMissingEvent,   'on_required_missing'),
 )
 
 
 # ------------------------------------------------------------- spec kinds
 class _Spec:
-    def build(self, parser: Parser, group: str | None = None) -> Action: ...
+    def build(self, parser: Parser, group: str | None = None,
+              mutex: str | None = None) -> Action: ...
 
 
 class _ArgumentSpec(_Spec):
     def __init__(self, args, kwargs):
         self.args, self.kwargs = args, kwargs
 
-    def build(self, parser, group=None):
-        return parser.add_argument(*self.args, _group=group, **self.kwargs)
+    def build(self, parser, group=None, mutex=None):
+        return parser.add_argument(*self.args, _group=group, _mutex=mutex,
+                                   **self.kwargs)
 
 
 class _HelpSpec(_Spec):
@@ -43,9 +48,9 @@ class _HelpSpec(_Spec):
         self.option_strings = option_strings
         self.help_text = help_text
 
-    def build(self, parser, group=None):
-        if group is not None:
-            raise ValueError('@help cannot be used inside an arg group')
+    def build(self, parser, group=None, mutex=None):
+        if group is not None or mutex is not None:
+            raise ValueError('@help cannot be used inside a group')
         return parser.add_action(
             HelpAction(self.option_strings, help=self.help_text))
 
@@ -56,9 +61,9 @@ class _VersionSpec(_Spec):
         self.version = version
         self.help_text = help_text
 
-    def build(self, parser, group=None):
-        if group is not None:
-            raise ValueError('@version cannot be used inside an arg group')
+    def build(self, parser, group=None, mutex=None):
+        if group is not None or mutex is not None:
+            raise ValueError('@version cannot be used inside a group')
         return parser.add_action(
             VersionAction(self.option_strings,
                           version=self.version, help=self.help_text))
@@ -74,6 +79,15 @@ class _ArgGroupSpec:
         self.description = description
 
 
+class _MutexGroupSpec:
+    def __init__(self, name=None, *, id=None, required=False):
+        if name is None and id is None:
+            raise ValueError('mutex_group requires name or id')
+        self.name = name
+        self.id = id if id is not None else name
+        self.required = required
+
+
 # ---------------------------------------------------------------- descriptor
 class _ActionMethod:
     def __init__(self, func, specs=None):
@@ -84,6 +98,9 @@ class _ActionMethod:
         self.tagged_group: _ArgGroupSpec | None = None
         self.begin_group: _ArgGroupSpec | None = None
         self.end_group: bool = False
+        self.tagged_mutex: _MutexGroupSpec | None = None
+        self.begin_mutex: _MutexGroupSpec | None = None
+        self.end_mutex: bool = False
 
     def __set_name__(self, owner, name):
         self.owner = owner
@@ -190,6 +207,80 @@ class _ArgGroupNamespace:
 arg_group = _ArgGroupNamespace()
 
 
+class _MutexGroupNamespace:
+    """Namespace for @mutex_group decorators.
+
+    Three entry points:
+
+        @mutex_group(name, ...)         — tag the decorated action into a group
+        @mutex_group.begin(name, ...)   — open a bracket; subsequent actions join
+        @mutex_group.end()              — close the current bracket
+    """
+
+    __name__ = 'mutex_group'
+
+    def __call__(self, name=None, *, id=None, required=False):
+        spec = _MutexGroupSpec(name, id=id, required=required)
+        def deco(target):
+            if isinstance(target, _ActionMethod):
+                if target.tagged_mutex is not None:
+                    raise ValueError(
+                        f'{target.func.__qualname__}: '
+                        f'@mutex_group specified twice')
+                if target.begin_mutex is not None or target.end_mutex:
+                    raise ValueError(
+                        f'{target.func.__qualname__}: @mutex_group cannot '
+                        f'coexist with @mutex_group.begin/end on the same '
+                        f'method')
+                target.tagged_mutex = spec
+                return target
+            m = _ActionMethod(target)
+            m.tagged_mutex = spec
+            return m
+        return deco
+
+    def begin(self, name=None, *, id=None, required=False):
+        spec = _MutexGroupSpec(name, id=id, required=required)
+        def deco(target):
+            if not isinstance(target, _ActionMethod):
+                raise TypeError(
+                    '@mutex_group.begin must stack above '
+                    '@argument / @positional')
+            if target.begin_mutex is not None:
+                raise ValueError(
+                    f'{target.func.__qualname__}: '
+                    f'@mutex_group.begin specified twice')
+            if target.tagged_mutex is not None or target.end_mutex:
+                raise ValueError(
+                    f'{target.func.__qualname__}: @mutex_group.begin cannot '
+                    f'coexist with @mutex_group / @mutex_group.end on the '
+                    f'same method')
+            target.begin_mutex = spec
+            return target
+        return deco
+
+    def end(self):
+        def deco(target):
+            if not isinstance(target, _ActionMethod):
+                raise TypeError(
+                    '@mutex_group.end must stack above @argument / @positional')
+            if target.end_mutex:
+                raise ValueError(
+                    f'{target.func.__qualname__}: '
+                    f'@mutex_group.end specified twice')
+            if target.tagged_mutex is not None or target.begin_mutex is not None:
+                raise ValueError(
+                    f'{target.func.__qualname__}: @mutex_group.end cannot '
+                    f'coexist with @mutex_group / @mutex_group.begin on the '
+                    f'same method')
+            target.end_mutex = True
+            return target
+        return deco
+
+
+mutex_group = _MutexGroupNamespace()
+
+
 def _collect_action_methods(cls):
     seen: set[int] = set()
     out: list[_ActionMethod] = []
@@ -261,6 +352,9 @@ class SAXHandler:
         self.on_error(ev)
 
     def on_required_missing(self, ev: RequiredMissingEvent) -> None:
+        self.on_error(ev)
+
+    def on_mutex_violation(self, ev: MutexViolationEvent) -> None:
         self.on_error(ev)
 
     def on_warning(self, ev: WarningEvent) -> None:
@@ -376,32 +470,33 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
         parser.add_action(VersionAction(['--version'],
                                         version=handler.VERSION))
 
-    # ---- Pass 1: resolve group definitions + per-method membership
-    defs: dict[str, _ArgGroupSpec] = {}
-    modes: dict[str, str] = {}                 # id -> 'tag' | 'begin'
-    membership: dict[int, str | None] = {}     # id(_ActionMethod) -> group id
-    name_to_id: dict[str, str] = {}
+    # ---- Pass 1: resolve arg + mutex groups and per-method memberships
+    arg_defs: dict[str, _ArgGroupSpec] = {}
+    arg_modes: dict[str, str] = {}
+    arg_name_to_id: dict[str, str] = {}
+    arg_membership: dict[int, str | None] = {}
 
-    def resolve(spec: _ArgGroupSpec, mode: str) -> str:
-        """Returns the resolved group id. Creates the spec-def if new."""
-        # 1) id lookup
-        if spec.id in defs:
-            existing = defs[spec.id]
-        # 2) name lookup
-        elif spec.name in name_to_id:
-            existing = defs[name_to_id[spec.name]]
+    mutex_defs: dict[str, _MutexGroupSpec] = {}
+    mutex_modes: dict[str, str] = {}
+    mutex_name_to_id: dict[str, str] = {}
+    mutex_arg_group: dict[str, str | None] = {}
+    mutex_membership: dict[int, str | None] = {}
+
+    def resolve_arg(spec: _ArgGroupSpec, mode: str) -> str:
+        if spec.id in arg_defs:
+            existing = arg_defs[spec.id]
+        elif spec.name in arg_name_to_id:
+            existing = arg_defs[arg_name_to_id[spec.name]]
         else:
-            # new group
-            defs[spec.id] = spec
-            modes[spec.id] = mode
-            name_to_id[spec.name] = spec.id
+            arg_defs[spec.id] = spec
+            arg_modes[spec.id] = mode
+            arg_name_to_id[spec.name] = spec.id
             return spec.id
 
-        # existing group: validate mode + title/description consistency
-        if modes[existing.id] == 'tag' and mode == 'begin':
+        if arg_modes[existing.id] == 'tag' and mode == 'begin':
             raise ValueError(
-                f'arg group {existing.id!r} was created via @arg_group.'
-                f'{modes[existing.id]}; cannot be used via @arg_group.{mode}')
+                f'arg group {existing.id!r} was created via @arg_group.tag; '
+                f'cannot be reopened via @arg_group.begin')
         if spec.name != existing.name and spec.name != spec.id:
             raise ValueError(
                 f'arg group {existing.id!r}: conflicting names '
@@ -421,65 +516,153 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
                     f'({existing.description!r} vs {spec.description!r})')
         return existing.id
 
-    current: str | None = None
-    current_owner = None
+    def resolve_mutex(spec: _MutexGroupSpec, mode: str,
+                      arg_group_id: str | None) -> str:
+        if spec.id in mutex_defs:
+            existing = mutex_defs[spec.id]
+        elif spec.name and spec.name in mutex_name_to_id:
+            existing = mutex_defs[mutex_name_to_id[spec.name]]
+        else:
+            mutex_defs[spec.id] = spec
+            mutex_modes[spec.id] = mode
+            mutex_arg_group[spec.id] = arg_group_id
+            if spec.name:
+                mutex_name_to_id[spec.name] = spec.id
+            return spec.id
+
+        if mutex_modes[existing.id] == 'tag' and mode == 'begin':
+            raise ValueError(
+                f'mutex group {existing.id!r} was created via @mutex_group; '
+                f'cannot be reopened via @mutex_group.begin')
+        if spec.required != existing.required:
+            raise ValueError(
+                f'mutex group {existing.id!r}: conflicting required=')
+        if arg_group_id != mutex_arg_group[existing.id]:
+            raise ValueError(
+                f'mutex group {existing.id!r} belongs to arg group '
+                f'{mutex_arg_group[existing.id]!r}; cannot add from '
+                f'{arg_group_id!r}')
+        if spec.name is not None and spec.name != existing.name:
+            if existing.name is not None:
+                raise ValueError(
+                    f'mutex group {existing.id!r}: conflicting names '
+                    f'({existing.name!r} vs {spec.name!r})')
+            existing.name = spec.name
+        return existing.id
+
+    current_arg: str | None = None
+    current_arg_owner = None
+    current_mutex: str | None = None
+    current_mutex_owner = None
     last_owner = None
 
     for m in methods:
-        # class boundary auto-closes any open bracket
+        # class boundary auto-closes any open brackets
         if last_owner is not None and m.owner is not last_owner:
-            current = None
-            current_owner = None
+            current_arg = None
+            current_arg_owner = None
+            current_mutex = None
+            current_mutex_owner = None
         last_owner = m.owner
 
+        # -- arg_group.begin
         if m.begin_group is not None:
-            gid = resolve(m.begin_group, 'begin')
-            current = gid
-            current_owner = m.owner
+            if current_mutex is not None:
+                raise ValueError(
+                    f'{m.func.__qualname__}: close @mutex_group.begin'
+                    f'({current_mutex!r}) before opening @arg_group.begin')
+            gid = resolve_arg(m.begin_group, 'begin')
+            current_arg = gid
+            current_arg_owner = m.owner
 
+        # -- mutex_group.begin
+        if m.begin_mutex is not None:
+            if current_mutex is not None:
+                raise ValueError(
+                    f'{m.func.__qualname__}: nested @mutex_group.begin '
+                    f'not allowed (already inside {current_mutex!r})')
+            mgid = resolve_mutex(m.begin_mutex, 'begin', current_arg)
+            current_mutex = mgid
+            current_mutex_owner = m.owner
+
+        # -- tag arg group
         if m.tagged_group is not None:
-            if current is not None:
+            if current_arg is not None:
                 raise ValueError(
                     f'{m.func.__qualname__}: @arg_group cannot be used '
                     f'inside an open @arg_group.begin span')
-            gid = resolve(m.tagged_group, 'tag')
-            membership[id(m)] = gid
-        elif current is not None:
-            membership[id(m)] = current
+            gid = resolve_arg(m.tagged_group, 'tag')
+            arg_membership[id(m)] = gid
+        elif current_arg is not None:
+            arg_membership[id(m)] = current_arg
         else:
-            membership[id(m)] = None
+            arg_membership[id(m)] = None
 
+        # -- tag mutex
+        if m.tagged_mutex is not None:
+            if current_mutex is not None:
+                raise ValueError(
+                    f'{m.func.__qualname__}: @mutex_group cannot be used '
+                    f'inside an open @mutex_group.begin span')
+            mgid = resolve_mutex(m.tagged_mutex, 'tag', current_arg)
+            mutex_membership[id(m)] = mgid
+        elif current_mutex is not None:
+            mutex_membership[id(m)] = current_mutex
+        else:
+            mutex_membership[id(m)] = None
+
+        # -- end arg group
         if m.end_group:
-            if current is None:
+            if current_mutex is not None:
+                raise ValueError(
+                    f'{m.func.__qualname__}: close @mutex_group.end() before '
+                    f'@arg_group.end()')
+            if current_arg is None:
                 raise ValueError(
                     f'{m.func.__qualname__}: @arg_group.end with no '
                     f'matching @arg_group.begin')
-            current = None
-            current_owner = None
+            current_arg = None
+            current_arg_owner = None
 
-    if current is not None:
-        if current_owner is not type(handler):
-            # bracket was opened in a base class; class boundary
-            # closes it (semantically identical to the mid-loop close)
-            pass
-        else:
-            raise ValueError(
-                f'unclosed @arg_group.begin({current!r}): add '
-                f'@arg_group.end() or let the class boundary close it')
+        # -- end mutex
+        if m.end_mutex:
+            if current_mutex is None:
+                raise ValueError(
+                    f'{m.func.__qualname__}: @mutex_group.end with no '
+                    f'matching @mutex_group.begin')
+            current_mutex = None
+            current_mutex_owner = None
 
-    # ---- Pass 2: create groups in the parser (first-appearance order)
-    for gid, spec in defs.items():
+    if current_mutex is not None and current_mutex_owner is type(handler):
+        raise ValueError(
+            f'unclosed @mutex_group.begin({current_mutex!r}): add '
+            f'@mutex_group.end() or let the class boundary close it')
+    if current_arg is not None and current_arg_owner is type(handler):
+        raise ValueError(
+            f'unclosed @arg_group.begin({current_arg!r}): add '
+            f'@arg_group.end() or let the class boundary close it')
+
+    # ---- Pass 2: create groups in first-appearance order
+    for gid, spec in arg_defs.items():
         parser.add_arg_group(
             id=gid,
             name=spec.name if spec.name != gid else None,
             title=spec.title,
             description=spec.description,
         )
+    for mgid, spec in mutex_defs.items():
+        parser.add_mutex_group(
+            id=mgid,
+            name=spec.name,
+            required=spec.required,
+            arg_group_id=mutex_arg_group[mgid],
+        )
 
-    # ---- Pass 3: register actions, routed to their group
+    # ---- Pass 3: register actions
     for m in methods:
         bound = m.func.__get__(handler)
-        gid = membership[id(m)]
+        gid = arg_membership[id(m)]
+        mgid = mutex_membership[id(m)]
         for spec in m.specs:
-            action = spec.build(parser, group=gid)
+            action = spec.build(parser, group=gid, mutex=mgid)
             handler._action_methods[action] = bound

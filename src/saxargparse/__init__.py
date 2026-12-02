@@ -8,11 +8,11 @@ from ._events import (
     HelpRequestedEvent, VersionRequestedEvent,
     ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
-    RequiredMissingEvent, WarningEvent,
+    RequiredMissingEvent, MutexViolationEvent, MutexRequiredEvent, WarningEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
-from ._parser import Parser, ArgGroup
-from ._handler import SAXHandler, argument, help, version
+from ._parser import Parser, ArgGroup, MutexGroup
+from ._handler import SAXHandler, argument, help, version, arg_group, mutex_group
 
 __all__ = [
     'SUPPRESS', 'OPTIONAL', 'ZERO_OR_MORE', 'ONE_OR_MORE', 'PARSER',
@@ -22,4 +22,7 @@ __all__ = [
     'HelpRequestedEvent', 'VersionRequestedEvent', 'ErrorEvent',
     'EndEvent', 'Event',
     'Parser', 'SAXHandler', 'argument', 'help', 'version',
+    'ArgGroup', 'MutexGroup',
+    'MutexViolationEvent', 'MutexRequiredEvent',
+    'arg_group', 'mutex_group',
 ]
