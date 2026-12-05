@@ -1,10 +1,9 @@
 """Bracketing: one required=, one begin, one end, many members.
 The idiomatic shape for 3+ mutex members."""
-from saxargparse import SAXHandler, argument
-from saxargparse._handler import mutex_group
+from saxargparse import SAXParser, argument, mutex_group
 
 
-class CLI(SAXHandler):
+class CLI(SAXParser):
     PROG = 'tool'
 
     @mutex_group.begin('verbosity', required=False)

@@ -1,9 +1,9 @@
 """Stacked decorators (one body, multiple options) and inheritance."""
-from saxargparse import SAXHandler, argument
+from saxargparse import SAXParser, argument
 from saxargparse._action import HelpAction, VersionAction
 
 
-class Base(SAXHandler):
+class Base(SAXParser):
     @argument('--verbose', '-v', flag=True, help='increase verbosity')
     def _verbose(self, ev):
         self.verbose = getattr(self, 'verbose', 0) + 1

@@ -1,8 +1,6 @@
 import pytest
 
-from saxargparse import SAXHandler, argument, help, SUPPRESS
-from saxargparse._handler import arg_group
-from saxargparse._parser import Parser
+from saxargparse import SUPPRESS, SAXParser, arg_group, argument, help
 
 
 def _parser(cls):
@@ -15,7 +13,7 @@ def _help(cls):
 
 # ------------------------------------------------------- tagging basics
 def test_tag_creates_group():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('Logging', description='how noisy')
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev): ...
@@ -30,7 +28,7 @@ def test_tag_creates_group():
 
 
 def test_tag_with_id():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('Logging options', id='log', description='how noisy')
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev): ...
@@ -45,7 +43,7 @@ def test_tag_with_id():
 
 
 def test_tag_with_title_override():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('Logging options', id='log', title='Logging')
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev): ...
@@ -56,7 +54,7 @@ def test_tag_with_title_override():
 
 
 def test_tag_multi_member_same_id():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('Logging', id='log')
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev): ...
@@ -70,7 +68,7 @@ def test_tag_multi_member_same_id():
 
 
 def test_tag_by_id_after_creation():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('Logging options', id='log')
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev): ...
@@ -85,7 +83,7 @@ def test_tag_by_id_after_creation():
 
 
 def test_tag_by_name_after_creation():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('Logging options', id='log')
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev): ...
@@ -100,7 +98,7 @@ def test_tag_by_name_after_creation():
 
 # ------------------------------------------------------- conflicts
 def test_conflicting_description():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('Logging', description='A')
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev): ...
@@ -114,7 +112,7 @@ def test_conflicting_description():
 
 
 def test_conflicting_title():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('Logging', title='A')
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev): ...
@@ -128,7 +126,7 @@ def test_conflicting_title():
 
 
 def test_description_merged_from_later_member():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('Logging')
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev): ...
@@ -143,7 +141,7 @@ def test_description_merged_from_later_member():
 
 # ------------------------------------------------------- bracketing
 def test_bracket_basic():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group.begin('Logging', description='how noisy')
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev): ...
@@ -161,7 +159,7 @@ def test_bracket_basic():
 
 
 def test_bracket_end_on_last_member():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group.begin('A')
         @argument('--a1', flag=True)
         def _a1(self, ev): ...
@@ -181,7 +179,7 @@ def test_bracket_end_on_last_member():
 
 
 def test_bracket_implicit_close_on_new_begin():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group.begin('A')
         @argument('--a1', flag=True)
         def _a1(self, ev): ...
@@ -200,7 +198,7 @@ def test_bracket_implicit_close_on_new_begin():
 
 
 def test_bracket_auto_closes_at_class_boundary():
-    class Base(SAXHandler):
+    class Base(SAXParser):
         @arg_group.begin('BaseLog')
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev): ...
@@ -217,7 +215,7 @@ def test_bracket_auto_closes_at_class_boundary():
 
 
 def test_bracket_end_with_no_begin():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group.end()
         @argument('--x', flag=True)
         def _x(self, ev): ...
@@ -227,7 +225,7 @@ def test_bracket_end_with_no_begin():
 
 
 def test_bracket_unclosed_at_end_of_walk():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group.begin('X')
         @argument('--x', flag=True)
         @argument('--y', flag=True)       # would inherit X, no end
@@ -238,7 +236,7 @@ def test_bracket_unclosed_at_end_of_walk():
 
 
 def test_bracket_with_id():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group.begin('Logging options', id='log')
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev): ...
@@ -255,7 +253,7 @@ def test_bracket_with_id():
 
 # ------------------------------------------------------- mixed-mode errors
 def test_tag_inside_bracket_errors():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group.begin('A')
         @argument('--a', flag=True)
         def _a(self, ev): ...
@@ -273,7 +271,7 @@ def test_tag_inside_bracket_errors():
 
 
 def test_tag_then_begin_same_id_errors():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('X')
         @argument('--a', flag=True)
         def _a(self, ev): ...
@@ -288,7 +286,7 @@ def test_tag_then_begin_same_id_errors():
 
 def test_begin_then_tag_extends_group():
     """Tag after begin (bracket already closed) extends the group."""
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group.begin('X')
         @argument('--a', flag=True)
         def _a(self, ev): ...
@@ -307,7 +305,7 @@ def test_begin_then_tag_extends_group():
 
 # ------------------------------------------------------- help / version
 def test_help_inside_bracket_errors():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group.begin('A')
         @help('-?', help_text='help')
         def _h(self, ev): ...
@@ -322,7 +320,7 @@ def test_help_inside_bracket_errors():
 
 # ------------------------------------------------------- rendering
 def test_help_renders_tagged_group():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @argument('files', nargs='+', metavar='FILE',
                   help='input files')
         def _files(self, ev): ...
@@ -342,7 +340,7 @@ def test_help_renders_tagged_group():
 
 
 def test_help_empty_group_dropped():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('Empty')
         @argument('--x', help=SUPPRESS)
         def _x(self, ev): ...
@@ -352,7 +350,7 @@ def test_help_empty_group_dropped():
 
 
 def test_help_uses_title_override():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('Logging options', id='log', title='Logging')
         @argument('-v', '--verbose', flag=True, help='verbose')
         def _v(self, ev): ...
@@ -363,7 +361,7 @@ def test_help_uses_title_override():
 
 
 def test_help_multi_group_order():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group('First')
         @argument('--a', flag=True)
         def _a(self, ev): ...
@@ -393,7 +391,7 @@ def test_grouped_action_parses_into_target():
         verbose: bool = False
         files: list[str] = field(default_factory=list)
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @argument('files', nargs='+')
         def _files(self, ev): self.sink.files = ev.values
 

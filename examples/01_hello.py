@@ -1,8 +1,8 @@
 """The smallest useful CLI: one handler, one positional."""
-from saxargparse import SAXHandler, argument
+from saxargparse import SAXParser, argument
 
 
-class Greet(SAXHandler):
+class Greet(SAXParser):
     PROG = 'greet'
 
     @argument('name', help='who to greet')

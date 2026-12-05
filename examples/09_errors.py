@@ -1,8 +1,8 @@
 """Override on_error: don't crash, collect errors, continue parsing."""
-from saxargparse import SAXHandler, argument
+from saxargparse import SAXParser, argument
 
 
-class Lenient(SAXHandler):
+class Lenient(SAXParser):
     PROG = 'lenient'
 
     @argument('--port', type=int, help='port number')

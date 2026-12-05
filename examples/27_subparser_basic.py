@@ -1,16 +1,16 @@
 """The classic multi-command CLI. Each subcommand is a nested
 SAXHandler subclass. `SUBPARSERS_DEST` records which command ran."""
-from saxargparse import SAXHandler, argument
+from saxargparse import SAXParser, argument
 
 
-class Git(SAXHandler):
+class Git(SAXParser):
     PROG = 'git'
     SUBPARSERS_DEST = 'command'
     SUBPARSERS_REQUIRED = True
     SUBPARSERS_TITLE = 'commands'
     SUBPARSERS_DESCRIPTION = 'git operations'
 
-    class Commit(SAXHandler):
+    class Commit(SAXParser):
         name = 'commit'
         help = 'record changes to the repository'
 
@@ -21,7 +21,7 @@ class Git(SAXHandler):
         def on_end(self, ev):
             print(f'commit: message={self.message!r}')
 
-    class Push(SAXHandler):
+    class Push(SAXParser):
         name = 'push'
         help = 'update remote refs'
 
@@ -32,7 +32,7 @@ class Git(SAXHandler):
         def on_end(self, ev):
             print(f'push: remote={getattr(self, "remote", "origin")!r}')
 
-    class Status(SAXHandler):
+    class Status(SAXParser):
         name = 'status'
         help = 'show working tree status'
 

@@ -1,10 +1,9 @@
 """Bracketing: one description, one begin, one end, many members.
 Use this when a group has 3+ members."""
-from saxargparse import SAXHandler, argument
-from saxargparse._handler import arg_group
+from saxargparse import SAXParser, argument, arg_group
 
 
-class CLI(SAXHandler):
+class CLI(SAXParser):
     PROG = 'tool'
 
     @arg_group.begin('Output', description='where to write results')

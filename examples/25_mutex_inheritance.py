@@ -1,11 +1,10 @@
 """Base class opens a bracket; subclass extends via tagging. Same rule
 as arg groups: begin can't be reopened, but tag can join after the
 span closes."""
-from saxargparse import SAXHandler, argument
-from saxargparse._handler import mutex_group
+from saxargparse import SAXParser, argument, mutex_group
 
 
-class Base(SAXHandler):
+class Base(SAXParser):
     @mutex_group.begin('mode', required=True)
     @argument('--fast', flag=True, help='fast mode')
     def _fast(self, ev):

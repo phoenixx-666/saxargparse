@@ -302,7 +302,7 @@ def _collect_action_methods(cls):
     return out
 
 
-class SAXHandler:
+class SAXParser:
     PROG: str | None = None
     DESCRIPTION: str | None = None
     EPILOG: str | None = None
@@ -331,8 +331,8 @@ class SAXHandler:
             self.sink = self
         self._parser: Parser | None = None
         self._action_methods: dict[Action, object] = {}
-        self._subhandlers: dict[str, SAXHandler] = {}
-        self._stack: list[SAXHandler] = [self]
+        self._subhandlers: dict[str, SAXParser] = {}
+        self._stack: list[SAXParser] = [self]
 
     # ---- lifecycle hooks --------------------------------------------------
     def on_start(self, ev: StartEvent) -> None: ...
@@ -520,8 +520,8 @@ def _collect_subparsers(cls: type) -> dict[str, type]:
     for base in reversed(cls.__mro__):
         for attr_name, value in vars(base).items():
             if not (isinstance(value, type)
-                    and issubclass(value, SAXHandler)
-                    and value is not SAXHandler):
+                    and issubclass(value, SAXParser)
+                    and value is not SAXParser):
                 continue
             name = _subparser_name(attr_name, value)
             if name is None:
@@ -553,7 +553,7 @@ def _collect_subparsers(cls: type) -> dict[str, type]:
     return subparsers
 
 
-def _walk(handler: SAXHandler, parser: Parser) -> None:
+def _walk(handler: SAXParser, parser: Parser) -> None:
     handler._parser = parser
     methods = _collect_action_methods(type(handler))
 

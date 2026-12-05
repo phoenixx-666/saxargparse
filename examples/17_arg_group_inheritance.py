@@ -1,11 +1,10 @@
 """A base-class bracket auto-closes at the end of the base class body.
 Subclass actions land in `options:` by default, which is what you want
 unless you explicitly tag them."""
-from saxargparse import SAXHandler, argument
-from saxargparse._handler import arg_group
+from saxargparse import SAXParser, argument, arg_group
 
 
-class Base(SAXHandler):
+class Base(SAXParser):
     @arg_group.begin('Logging', description='shared across subclasses')
     @argument('-v', '--verbose', flag=True, help='verbose')
     def _v(self, ev):

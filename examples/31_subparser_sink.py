@@ -2,7 +2,7 @@
 across the entire command tree, no per-subcommand result objects."""
 from dataclasses import dataclass, field
 
-from saxargparse import SAXHandler, argument
+from saxargparse import SAXParser, argument
 
 
 @dataclass
@@ -13,7 +13,7 @@ class Config:
     branch: str = ''
 
 
-class Git(SAXHandler):
+class Git(SAXParser):
     PROG = 'git'
     SUBPARSERS_DEST = 'command'
     SUBPARSERS_REQUIRED = True
@@ -22,7 +22,7 @@ class Git(SAXHandler):
     def _verbose(self, ev):
         self.sink.verbose = True
 
-    class Commit(SAXHandler):
+    class Commit(SAXParser):
         name = 'commit'
         help = 'record changes'
 
@@ -30,7 +30,7 @@ class Git(SAXHandler):
         def _message(self, ev):
             self.sink.message = ev.values
 
-    class Checkout(SAXHandler):
+    class Checkout(SAXParser):
         name = 'checkout'
         aliases = ['co']
         help = 'switch branches'

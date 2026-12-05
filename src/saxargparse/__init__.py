@@ -13,7 +13,7 @@ from ._events import (
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
 from ._parser import Parser, ArgGroup, MutexGroup, SubParsersAction
-from ._handler import SAXHandler, argument, help, version, arg_group, mutex_group
+from ._sax import SAXParser, argument, help, version, arg_group, mutex_group
 
 __all__ = [
     'SUPPRESS', 'OPTIONAL', 'ZERO_OR_MORE', 'ONE_OR_MORE', 'PARSER',
@@ -22,7 +22,7 @@ __all__ = [
     'StartEvent', 'OptionEvent', 'PositionalEvent', 'DefaultEvent',
     'HelpRequestedEvent', 'VersionRequestedEvent', 'ErrorEvent',
     'EndEvent', 'Event',
-    'Parser', 'SAXHandler', 'argument', 'help', 'version',
+    'Parser', 'SAXParser', 'argument', 'help', 'version',
     'ArgGroup', 'MutexGroup',
     'MutexViolationEvent', 'MutexRequiredEvent',
     'SubParsersAction',

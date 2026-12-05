@@ -1,10 +1,10 @@
 """Two patterns for custom help/version output."""
 import sys
-from saxargparse import SAXHandler, argument, help, version
+from saxargparse import SAXParser, argument, help, version
 
 
 # Pattern 1: keep the auto-added -h/--help and --version, override on_help
-class ViaHooks(SAXHandler):
+class ViaHooks(SAXParser):
     PROG = 'via-hooks'
     VERSION = '1.0.0'
 
@@ -22,7 +22,7 @@ class ViaHooks(SAXHandler):
 
 
 # Pattern 2: declare your own flags via @help / @version
-class ViaDecorators(SAXHandler):
+class ViaDecorators(SAXParser):
     PROG = 'via-decorators'
 
     @help('-?', help_text='show custom help')

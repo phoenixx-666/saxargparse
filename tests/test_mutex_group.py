@@ -1,11 +1,11 @@
 import pytest
 
 from saxargparse import (
-    SAXHandler, argument, argument as _a, Namespace, ArgumentError, SUPPRESS,
+    SAXParser, argument, argument as _a, Namespace, ArgumentError, SUPPRESS,
     OptionEvent, PositionalEvent,
     MutexViolationEvent, MutexRequiredEvent,
+    arg_group, mutex_group,
 )
-from saxargparse._handler import arg_group, mutex_group
 
 
 def _parser(cls):
@@ -18,7 +18,7 @@ def _help(cls):
 
 # --------------------------------------------------------- tag mode
 def test_tag_creates_group():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('format', required=True)
         @argument('--json', flag=True)
         def _json(self, ev): ...
@@ -36,7 +36,7 @@ def test_tag_creates_group():
 
 
 def test_tag_with_id_only():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group(id='mode')
         @argument('--fast', flag=True)
         def _fast(self, ev): ...
@@ -52,7 +52,7 @@ def test_tag_with_id_only():
 
 
 def test_tag_with_name_and_id():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('output mode', id='out', required=True)
         @argument('--json', flag=True)
         def _j(self, ev): ...
@@ -69,7 +69,7 @@ def test_tag_with_name_and_id():
 
 # ------------------------------------------------------ violation
 def test_violation_fires_event():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('mode')
         @argument('--fast', flag=True)
         def _f(self, ev): ...
@@ -89,7 +89,7 @@ def test_violation_fires_event():
 
 
 def test_violation_message_no_name():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group(id='m')
         @argument('--fast', flag=True)
         def _f(self, ev): ...
@@ -106,7 +106,7 @@ def test_violation_message_no_name():
 
 
 def test_violation_message_with_name():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('output mode', id='out')
         @argument('--fast', flag=True)
         def _f(self, ev): ...
@@ -123,7 +123,7 @@ def test_violation_message_with_name():
 
 
 def test_violation_handler_raises():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('mode')
         @argument('--fast', flag=True)
         def _f(self, ev): self.fast = True
@@ -140,7 +140,7 @@ def test_violation_handler_raises():
 def test_violation_handler_override():
     seen = []
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('mode')
         @argument('--fast', flag=True)
         def _f(self, ev): self.fast = True
@@ -160,7 +160,7 @@ def test_violation_handler_override():
 
 
 def test_violation_exposes_wrapped_event():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('mode')
         @argument('--fast', flag=True)
         def _f(self, ev): ...
@@ -178,7 +178,7 @@ def test_violation_exposes_wrapped_event():
 
 # ------------------------------------------------------ required
 def test_required_violated():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('mode', required=True)
         @argument('--fast', flag=True)
         def _f(self, ev): ...
@@ -195,7 +195,7 @@ def test_required_violated():
 
 
 def test_required_satisfied():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('mode', required=True)
         @argument('--fast', flag=True)
         def _f(self, ev): ...
@@ -210,7 +210,7 @@ def test_required_satisfied():
 
 
 def test_required_message_with_name():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('output mode', id='out', required=True)
         @argument('--json', flag=True)
         def _j(self, ev): ...
@@ -226,7 +226,7 @@ def test_required_message_with_name():
 
 
 def test_required_message_no_name():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group(id='m', required=True)
         @argument('--a', flag=True)
         def _a(self, ev): ...
@@ -244,7 +244,7 @@ def test_required_message_no_name():
 
 # ------------------------------------------------------ bracket mode
 def test_bracket_basic():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group.begin('format', required=True)
         @argument('--json', flag=True)
         def _json(self, ev): ...
@@ -262,7 +262,7 @@ def test_bracket_basic():
 
 
 def test_bracket_end_on_last_member():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group.begin('A')
         @argument('--a1', flag=True)
         def _a1(self, ev): ...
@@ -282,7 +282,7 @@ def test_bracket_end_on_last_member():
 
 
 def test_bracket_class_boundary_closes():
-    class Base(SAXHandler):
+    class Base(SAXParser):
         @mutex_group.begin('mode')
         @argument('--fast', flag=True)
         def _f(self, ev): ...
@@ -296,7 +296,7 @@ def test_bracket_class_boundary_closes():
 
 
 def test_bracket_unclosed_at_walk_end_errors():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group.begin('X')
         @argument('--a', flag=True)
         def _a(self, ev): ...
@@ -310,7 +310,7 @@ def test_bracket_unclosed_at_walk_end_errors():
 
 # ------------------------------------------------------ mixed mode
 def test_begin_then_tag_extends():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group.begin('X')
         @argument('--a', flag=True)
         def _a(self, ev): ...
@@ -328,7 +328,7 @@ def test_begin_then_tag_extends():
 
 
 def test_tag_then_begin_errors():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('X')
         @argument('--a', flag=True)
         def _a(self, ev): ...
@@ -342,7 +342,7 @@ def test_tag_then_begin_errors():
 
 
 def test_tag_inside_bracket_errors():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group.begin('X')
         @argument('--a', flag=True)
         def _a(self, ev): ...
@@ -360,7 +360,7 @@ def test_tag_inside_bracket_errors():
 
 
 def test_nested_begin_errors():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group.begin('A')
         @argument('--a', flag=True)
         def _a(self, ev): ...
@@ -374,7 +374,7 @@ def test_nested_begin_errors():
 
 
 def test_arg_begin_inside_mutex_errors():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group.begin('m')
         @argument('--a', flag=True)
         def _a(self, ev): ...
@@ -388,7 +388,7 @@ def test_arg_begin_inside_mutex_errors():
 
 
 def test_arg_end_inside_mutex_errors():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group.begin('A')
         @argument('--a', flag=True)
         def _a(self, ev): ...
@@ -407,7 +407,7 @@ def test_arg_end_inside_mutex_errors():
 
 # ------------------------------------------------------ arg group interaction
 def test_mutex_inside_arg_group():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group.begin('Output')
         @mutex_group.begin('mode', required=True)
         @argument('--json', flag=True)
@@ -430,7 +430,7 @@ def test_mutex_inside_arg_group():
 
 
 def test_mutex_spans_arg_groups_errors():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @arg_group.begin('A')
         @mutex_group('m')
         @argument('--a', flag=True)
@@ -454,7 +454,7 @@ def test_mutex_spans_arg_groups_errors():
 
 
 def test_conflicting_required_errors():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('mode', required=True)
         @argument('--fast', flag=True)
         def _f(self, ev): ...
@@ -470,7 +470,7 @@ def test_conflicting_required_errors():
 def test_help_inside_bracket_errors():
     from saxargparse import help as _help_dec
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group.begin('m')
         @_help_dec('-?', help_text='help')
         def _h(self, ev): ...
@@ -485,7 +485,7 @@ def test_help_inside_bracket_errors():
 
 # ------------------------------------------------------ usage rendering
 def test_usage_renders_mutex_optional():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('mode')
         @argument('--fast', flag=True)
         def _f(self, ev): ...
@@ -500,7 +500,7 @@ def test_usage_renders_mutex_optional():
 
 
 def test_usage_renders_mutex_required():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('mode', required=True)
         @argument('--fast', flag=True)
         def _f(self, ev): ...
@@ -522,7 +522,7 @@ def test_parse_into_raises_on_mutex_violation():
 
 
 def _make_simple_cli():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @mutex_group('mode')
         @argument('--fast', flag=True)
         def _f(self, ev): ...

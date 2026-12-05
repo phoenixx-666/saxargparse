@@ -1,10 +1,9 @@
 """Mutually exclusive options via tagging. Exactly one wins; both fire
 an error."""
-from saxargparse import SAXHandler, argument
-from saxargparse._handler import mutex_group
+from saxargparse import SAXParser, argument, mutex_group
 
 
-class CLI(SAXHandler):
+class CLI(SAXParser):
     PROG = 'tool'
 
     @argument('file', help='input file')

@@ -1,11 +1,10 @@
 """Compare message formats across four combinations: named/unnamed,
 violation/required. The (group: ...) suffix appears iff name was given."""
-from saxargparse import SAXHandler, argument
-from saxargparse._handler import mutex_group
+from saxargparse import SAXParser, argument, mutex_group
 
 
 def make_cli(group_name=None):
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
     if group_name is None:
         g = lambda: mutex_group(id='mode', required=True)

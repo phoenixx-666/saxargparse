@@ -1,10 +1,9 @@
 """A group with all-suppressed members vanishes from help entirely.
 Useful for deprecated / internal flags you want functional but hidden."""
-from saxargparse import SAXHandler, argument, SUPPRESS
-from saxargparse._handler import arg_group
+from saxargparse import SUPPRESS, SAXParser, arg_group, argument
 
 
-class CLI(SAXHandler):
+class CLI(SAXParser):
     PROG = 'tool'
 
     @argument('file', help='input file')

@@ -1,7 +1,7 @@
 """Lifecycle hooks and the sink= pattern."""
 from dataclasses import dataclass
 
-from saxargparse import SAXHandler, argument
+from saxargparse import SAXParser, argument
 
 
 @dataclass
@@ -11,7 +11,7 @@ class Settings:
     debug: bool = False
 
 
-class Server(SAXHandler):
+class Server(SAXParser):
     PROG = 'server'
 
     def __init__(self, settings=None):

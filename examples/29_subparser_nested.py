@@ -1,22 +1,22 @@
 """Nested subparsers: `git remote add`, `git remote remove`, etc.
 Each level has its own SUBPARSERS_DEST, so the whole chain of
 chosen commands is available."""
-from saxargparse import SAXHandler, argument
+from saxargparse import SAXParser, argument
 
 
-class Git(SAXHandler):
+class Git(SAXParser):
     PROG = 'git'
     SUBPARSERS_DEST = 'command'
     SUBPARSERS_REQUIRED = True
 
-    class Remote(SAXHandler):
+    class Remote(SAXParser):
         name = 'remote'
         help = 'manage remote repositories'
 
         SUBPARSERS_DEST = 'subcommand'
         SUBPARSERS_REQUIRED = True
 
-        class Add(SAXHandler):
+        class Add(SAXParser):
             name = 'add'
             help = 'add a remote'
 
@@ -31,7 +31,7 @@ class Git(SAXHandler):
             def on_end(self, ev):
                 print(f'  remote add: name={self.name!r} url={self.url!r}')
 
-        class Remove(SAXHandler):
+        class Remove(SAXParser):
             name = 'remove'
             aliases = ['rm']
             help = 'remove a remote'
@@ -43,7 +43,7 @@ class Git(SAXHandler):
             def on_end(self, ev):
                 print(f'  remote remove: name={self.name!r}')
 
-        class List(SAXHandler):
+        class List(SAXParser):
             name = 'list'
             aliases = ['ls']
             help = 'list remotes'
@@ -51,7 +51,7 @@ class Git(SAXHandler):
             def on_end(self, ev):
                 print(f'  remote list')
 
-    class Status(SAXHandler):
+    class Status(SAXParser):
         name = 'status'
         help = 'show working tree status'
 

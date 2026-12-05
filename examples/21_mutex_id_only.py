@@ -1,10 +1,9 @@
 """id-only mutex group: no name. Messages fall back to argparse's
 bare wording (no '(group: ...)' suffix)."""
-from saxargparse import SAXHandler, argument
-from saxargparse._handler import mutex_group
+from saxargparse import SAXParser, argument, mutex_group
 
 
-class CLI(SAXHandler):
+class CLI(SAXParser):
     PROG = 'tool'
 
     @mutex_group(id='out')

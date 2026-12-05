@@ -1,9 +1,9 @@
-from saxargparse import SAXHandler, argument, help
+from saxargparse import SAXParser, argument, help
 from saxargparse._action import HelpAction
 
 
 def test_no_double_help():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @argument('files', nargs='+')
         def _files(self, ev):
             self.files = ev.values
@@ -16,7 +16,7 @@ def test_no_double_help():
 
 
 def test_stacked_decorator_order():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @argument('--foo')
         @argument('--bar')
         def _foobar(self, ev):
@@ -30,7 +30,7 @@ def test_stacked_decorator_order():
 
 
 def test_custom_help_suppresses_auto():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @help('-x', help_text='custom help')
         def _h(self, ev):
             pass

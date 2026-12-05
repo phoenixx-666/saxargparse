@@ -1,8 +1,8 @@
 """single=True: at most one occurrence; duplicates are errors."""
-from saxargparse import SAXHandler, argument, ArgumentError
+from saxargparse import SAXParser, argument, ArgumentError
 
 
-class Cfg(SAXHandler):
+class Cfg(SAXParser):
     PROG = 'cfg'
 
     @argument('--config', '-c', single=True, help='at most one')

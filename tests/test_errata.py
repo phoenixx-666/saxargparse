@@ -1,7 +1,7 @@
 import pytest
 
 from saxargparse import (
-    Parser, Namespace, SAXHandler, argument, ArgumentError, AtFileErrorEvent,
+    Parser, Namespace, SAXParser, argument, ArgumentError, AtFileErrorEvent,
     OptionEvent, PositionalEvent, DefaultEvent, DuplicateEvent,
       ErrorEvent,
     HelpRequestedEvent, VersionRequestedEvent, EndEvent,
@@ -181,7 +181,7 @@ def test_user_declared_help_flag_not_eager():
 
 
 def test_eager_help_via_sax_handler():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @argument('--verbose', '-v', flag=True)
         def _v(self, ev):
             self.verbose = True
@@ -212,7 +212,7 @@ def test_at_file_read_error_can_be_continued():
 
 def test_default_event_does_not_reach_action_method():
     """Action methods fire only for explicit use; defaults go to on_default."""
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         @argument('--verbose', flag=True)
         def _v(self, ev):
             self.verbose = getattr(self, 'verbose', 0) + 1
@@ -224,7 +224,7 @@ def test_default_event_does_not_reach_action_method():
 
 
 def test_on_default_hook_sees_defaults():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         seen = []
 
         @argument('--verbose', flag=True, default=False)

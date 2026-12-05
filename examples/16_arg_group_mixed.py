@@ -1,10 +1,9 @@
 """Both modes coexist: bracket the noisy ones, tag the ones that don't
 cluster. Use whichever reads better for each group."""
-from saxargparse import SAXHandler, argument
-from saxargparse._handler import arg_group
+from saxargparse import SAXParser, argument, arg_group
 
 
-class CLI(SAXHandler):
+class CLI(SAXParser):
     PROG = 'deploy'
 
     @argument('target', help='deployment target')

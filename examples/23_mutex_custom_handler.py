@@ -1,11 +1,10 @@
 """Override on_mutex_violation for "last wins" semantics. The wrapped
 event (`ev.offender_event`) carries the value; dispatching it applies
 the offender without re-running conversion."""
-from saxargparse import SAXHandler, argument
-from saxargparse._handler import mutex_group
+from saxargparse import SAXParser, argument, mutex_group
 
 
-class LastWins(SAXHandler):
+class LastWins(SAXParser):
     PROG = 'tool'
 
     @mutex_group('output', required=True)

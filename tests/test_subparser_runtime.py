@@ -2,7 +2,7 @@ import pytest
 from dataclasses import dataclass, field
 
 from saxargparse import (
-    SAXHandler, Parser, argument, SUPPRESS,
+    SAXParser, Parser, argument, SUPPRESS,
     Namespace, ArgumentError,
     StartEvent, EndEvent, OptionEvent, PositionalEvent,
     SubparserStartEvent, SubparserEndEvent, SubparserUnknownEvent,
@@ -17,17 +17,17 @@ def _events(handler, argv):
 def test_basic_dispatch():
     calls = []
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         SUBPARSERS_DEST = 'cmd'
         SUBPARSERS_REQUIRED = True
 
-        class Start(SAXHandler):
+        class Start(SAXParser):
             name = 'start'
             @argument('target')
             def _target(self, ev):
                 calls.append(('start', ev.values))
 
-        class Stop(SAXHandler):
+        class Stop(SAXParser):
             name = 'stop'
             @argument('target')
             def _target(self, ev):
@@ -40,9 +40,9 @@ def test_basic_dispatch():
 
 
 def test_required_but_missing():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         SUBPARSERS_REQUIRED = True
-        class Start(SAXHandler):
+        class Start(SAXParser):
             name = 'start'
 
     with pytest.raises(ArgumentError) as ei:
@@ -51,17 +51,17 @@ def test_required_but_missing():
 
 
 def test_optional_missing_ok():
-    class CLI(SAXHandler):
-        class Start(SAXHandler):
+    class CLI(SAXParser):
+        class Start(SAXParser):
             name = 'start'
 
     CLI().parse([])    # no error
 
 
 def test_unknown_subcommand():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         SUBPARSERS_REQUIRED = True
-        class Start(SAXHandler):
+        class Start(SAXParser):
             name = 'start'
 
     with pytest.raises(ArgumentError) as ei:
@@ -73,11 +73,11 @@ def test_unknown_subcommand():
 def test_alias_dispatch():
     calls = []
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         SUBPARSERS_DEST = 'cmd'
         SUBPARSERS_REQUIRED = True
 
-        class Start(SAXHandler):
+        class Start(SAXParser):
             name = 'start'
             aliases = ['launch', 'run']
             @argument('target')
@@ -91,8 +91,8 @@ def test_alias_dispatch():
 
 
 def test_alias_in_events():
-    class CLI(SAXHandler):
-        class Start(SAXHandler):
+    class CLI(SAXParser):
+        class Start(SAXParser):
             name = 'start'
             aliases = ['s']
 
@@ -106,22 +106,22 @@ def test_alias_in_events():
 def test_nested_subparsers():
     calls = []
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         SUBPARSERS_DEST = 'cmd'
         SUBPARSERS_REQUIRED = True
 
-        class Db(SAXHandler):
+        class Db(SAXParser):
             name = 'db'
             SUBPARSERS_DEST = 'action'
             SUBPARSERS_REQUIRED = True
 
-            class Migrate(SAXHandler):
+            class Migrate(SAXParser):
                 name = 'migrate'
                 @argument('--to')
                 def _to(self, ev):
                     calls.append(('migrate', ev.values))
 
-            class Seed(SAXHandler):
+            class Seed(SAXParser):
                 name = 'seed'
 
     cli = CLI()
@@ -136,15 +136,15 @@ def test_nested_subparsers():
 def test_subparser_inheritance():
     calls = []
 
-    class Base(SAXHandler):
-        class Start(SAXHandler):
+    class Base(SAXParser):
+        class Start(SAXParser):
             name = 'start'
             @argument('target')
             def _target(self, ev):
                 calls.append(('base', ev.values))
 
     class Prod(Base):
-        class Stop(SAXHandler):
+        class Stop(SAXParser):
             name = 'stop'
 
     p = Prod()
@@ -156,8 +156,8 @@ def test_subparser_inheritance():
 def test_subparser_override():
     calls = []
 
-    class Base(SAXHandler):
-        class Cmd(SAXHandler):
+    class Base(SAXParser):
+        class Cmd(SAXParser):
             name = 'cmd'
             @argument('target')
             def _target(self, ev):
@@ -177,13 +177,13 @@ def test_subparser_override():
 def test_on_end_lifo():
     order = []
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         SUBPARSERS_REQUIRED = True
 
         def on_end(self, ev):
             order.append('parent_end')
 
-        class Start(SAXHandler):
+        class Start(SAXParser):
             name = 'start'
             def on_end(self, ev):
                 order.append('child_end')
@@ -195,7 +195,7 @@ def test_on_end_lifo():
 def test_on_subparser_start_end_hooks():
     events = []
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         SUBPARSERS_REQUIRED = True
 
         def on_subparser_start(self, ev):
@@ -204,7 +204,7 @@ def test_on_subparser_start_end_hooks():
         def on_subparser_end(self, ev):
             events.append(('end', ev.canonical_name))
 
-        class Start(SAXHandler):
+        class Start(SAXParser):
             name = 'start'
 
     CLI().parse(['start'])
@@ -219,7 +219,7 @@ def test_sink_inheritance():
         cmd: str = ''
         target: str = ''
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         SUBPARSERS_DEST = 'cmd'
         SUBPARSERS_REQUIRED = True
 
@@ -227,7 +227,7 @@ def test_sink_inheritance():
         def _v(self, ev):
             self.sink.verbose = True
 
-        class Start(SAXHandler):
+        class Start(SAXParser):
             name = 'start'
             @argument('target')
             def _target(self, ev):
@@ -291,12 +291,12 @@ def test_parse_into_extras_from_child():
 
 # --------------------------------------------------------- help
 def test_help_usage_line():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
-        class Start(SAXHandler):
+        class Start(SAXParser):
             name = 'start'
             help = 'start an app'
-        class Stop(SAXHandler):
+        class Stop(SAXParser):
             name = 'stop'
             help = 'stop an app'
 
@@ -305,12 +305,12 @@ def test_help_usage_line():
 
 
 def test_help_lists_subcommands():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
-        class Start(SAXHandler):
+        class Start(SAXParser):
             name = 'start'
             help = 'start an app'
-        class Stop(SAXHandler):
+        class Stop(SAXParser):
             name = 'stop'
             help = 'stop an app'
 
@@ -320,9 +320,9 @@ def test_help_lists_subcommands():
 
 
 def test_help_alias_in_pseudo_action():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
-        class Start(SAXHandler):
+        class Start(SAXParser):
             name = 'start'
             aliases = ['s', 'launch']
             help = 'start an app'
@@ -332,11 +332,11 @@ def test_help_alias_in_pseudo_action():
 
 
 def test_help_titled_group():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
         SUBPARSERS_TITLE = 'commands'
         SUBPARSERS_DESCRIPTION = 'what to do'
-        class Start(SAXHandler):
+        class Start(SAXParser):
             name = 'start'
             help = 'start an app'
 
@@ -349,10 +349,10 @@ def test_help_titled_group():
 def test_on_error_override_continues():
     seen = []
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         SUBPARSERS_REQUIRED = True
 
-        class Start(SAXHandler):
+        class Start(SAXParser):
             name = 'start'
 
         def on_error(self, ev):
@@ -367,8 +367,8 @@ def test_on_error_override_continues():
 def test_subparser_standalone():
     calls = []
 
-    class CLI(SAXHandler):
-        class Start(SAXHandler):
+    class CLI(SAXParser):
+        class Start(SAXParser):
             name = 'start'
             @argument('target')
             def _target(self, ev):
@@ -383,14 +383,14 @@ def test_subparser_standalone():
 def test_three_level_nesting():
     calls = []
 
-    class L1(SAXHandler):
+    class L1(SAXParser):
         SUBPARSERS_DEST = 'a'
         SUBPARSERS_REQUIRED = True
-        class L2(SAXHandler):
+        class L2(SAXParser):
             name = 'l2'
             SUBPARSERS_DEST = 'b'
             SUBPARSERS_REQUIRED = True
-            class L3(SAXHandler):
+            class L3(SAXParser):
                 name = 'l3'
                 @argument('v')
                 def _v(self, ev):

@@ -1,6 +1,6 @@
 from saxargparse import (
     Parser, SUPPRESS,
-    SAXHandler, argument,
+    SAXParser, argument,
 )
 
 
@@ -10,7 +10,7 @@ def _help(cls):
 
 # ---------------------------------------------------------------- basic
 def test_usage_line_basic():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('files', nargs='+', metavar='FILE')
@@ -25,7 +25,7 @@ def test_usage_line_basic():
 
 def test_usage_line_long_first_is_respected():
     """Declaration order for option strings preserved; -h always first."""
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('--verbose', '-v', flag=True)
@@ -37,7 +37,7 @@ def test_usage_line_long_first_is_respected():
 
 # ----------------------------------------------------------- sections
 def test_positional_section():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('files', nargs='+', metavar='FILE', help='input files')
@@ -50,7 +50,7 @@ def test_positional_section():
 
 
 def test_options_section():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('-v', '--verbose', flag=True, help='verbose')
@@ -62,7 +62,7 @@ def test_options_section():
 
 
 def test_empty_section_dropped():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('-v', '--verbose', flag=True, help='verbose')
@@ -74,7 +74,7 @@ def test_empty_section_dropped():
 
 
 def test_suppressed_help_hidden():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('--secret', help=SUPPRESS)
@@ -90,7 +90,7 @@ def test_suppressed_help_hidden():
 
 # ------------------------------------------------- metavar / choices
 def test_metavar_override():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('-o', '--output', metavar='PATH')
@@ -101,7 +101,7 @@ def test_metavar_override():
 
 
 def test_default_metavar_dest_upper():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('-o', '--output')
@@ -111,7 +111,7 @@ def test_default_metavar_dest_upper():
 
 
 def test_choices_in_usage():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('--mode', choices=['fast', 'slow'])
@@ -122,7 +122,7 @@ def test_choices_in_usage():
 
 # --------------------------------------------------------- nargs forms
 def test_nargs_star_positional():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('files', nargs='*', metavar='F')
@@ -135,7 +135,7 @@ def test_nargs_star_positional():
 
 
 def test_nargs_plus_positional():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('files', nargs='+', metavar='F')
@@ -145,7 +145,7 @@ def test_nargs_plus_positional():
 
 
 def test_nargs_int_positional():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('coords', nargs=2, metavar='N')
@@ -156,7 +156,7 @@ def test_nargs_int_positional():
 
 # ------------------------------------------------- multi-handler display
 def test_multi_handler_two_lines():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'color'
 
         @argument('--color', flag=True, help='auto-detect')
@@ -173,7 +173,7 @@ def test_multi_handler_two_lines():
 
 # ----------------------------------------------------- alignment / wrap
 def test_help_wraps_long_text():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('--x', help='lorem ipsum ' * 20)
@@ -185,7 +185,7 @@ def test_help_wraps_long_text():
 
 
 def test_help_alignment_consistent():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('-a', '--aaa', help='first help')
@@ -205,7 +205,7 @@ def test_help_alignment_consistent():
 
 # ------------------------------------------------ default interpolation
 def test_default_interpolation():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('--level', type=int, default=3,
@@ -219,7 +219,7 @@ def test_default_interpolation():
 def test_argument_defaults_formatter():
     from saxargparse._formatter import ArgumentDefaultsHelpFormatter
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
         FORMATTER = ArgumentDefaultsHelpFormatter
 
@@ -232,7 +232,7 @@ def test_argument_defaults_formatter():
 def test_raw_description_formatter():
     from saxargparse._formatter import RawDescriptionHelpFormatter
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
         DESCRIPTION = 'Line 1\nLine 2\nLine 3'
         FORMATTER = RawDescriptionHelpFormatter
@@ -245,7 +245,7 @@ def test_raw_description_formatter():
 
 
 def test_nargs_range_0_1():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('files', nargs='0-1', metavar='F')
@@ -256,7 +256,7 @@ def test_nargs_range_0_1():
 
 
 def test_nargs_range_2_plus():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('files', nargs='2+', metavar='F')
@@ -267,7 +267,7 @@ def test_nargs_range_2_plus():
 
 
 def test_nargs_range_2_4():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('files', nargs='2-4', metavar='F')

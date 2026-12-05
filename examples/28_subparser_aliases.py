@@ -1,14 +1,14 @@
 """Aliases let one subcommand answer to several spellings. The
 SUBPARSERS_DEST always records the *canonical* name, never the alias."""
-from saxargparse import SAXHandler, argument
+from saxargparse import SAXParser, argument
 
 
-class Git(SAXHandler):
+class Git(SAXParser):
     PROG = 'git'
     SUBPARSERS_DEST = 'command'
     SUBPARSERS_REQUIRED = True
 
-    class Checkout(SAXHandler):
+    class Checkout(SAXParser):
         name = 'checkout'
         aliases = ['co', 'sw']       # `git co`, `git sw`
         help = 'switch branches'
@@ -20,7 +20,7 @@ class Git(SAXHandler):
         def on_end(self, ev):
             print(f'checkout: branch={self.branch!r}')
 
-    class Commit(SAXHandler):
+    class Commit(SAXParser):
         name = 'commit'
         aliases = ['ci']
         help = 'record changes'

@@ -1,9 +1,8 @@
 """id= separates the lookup key from the display name. Tag by either."""
-from saxargparse import SAXHandler, argument
-from saxargparse._handler import arg_group
+from saxargparse import SAXParser, argument, arg_group
 
 
-class CLI(SAXHandler):
+class CLI(SAXParser):
     PROG = 'tool'
 
     @arg_group('Logging options', id='log', description='how noisy')

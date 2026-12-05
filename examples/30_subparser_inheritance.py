@@ -2,15 +2,15 @@
 
 Base defines two subcommands; Prod adds one and overrides another.
 Use the same `name` to override, a new `name` to add."""
-from saxargparse import SAXHandler, argument
+from saxargparse import SAXParser, argument
 
 
-class Git(SAXHandler):
+class Git(SAXParser):
     PROG = 'git'
     SUBPARSERS_DEST = 'command'
     SUBPARSERS_REQUIRED = True
 
-    class Commit(SAXHandler):
+    class Commit(SAXParser):
         name = 'commit'
         help = 'record changes'
 
@@ -21,7 +21,7 @@ class Git(SAXHandler):
         def on_end(self, ev):
             print(f'  [base] commit: {getattr(self, "message", None)!r}')
 
-    class Push(SAXHandler):
+    class Push(SAXParser):
         name = 'push'
         help = 'update remote refs'
 
@@ -41,7 +41,7 @@ class ProdGit(Git):
             print(f'  [prod] commit: {getattr(self, "message", None)!r} '
                   f'no_verify={getattr(self, "no_verify", False)}')
 
-    class Reset(SAXHandler):
+    class Reset(SAXParser):
         name = 'reset'
         help = 'reset current HEAD'
 

@@ -1,8 +1,8 @@
 """nargs ranges: '2+' and '2-4'."""
-from saxargparse import SAXHandler, argument, ArgumentError
+from saxargparse import SAXParser, argument, ArgumentError
 
 
-class Batch(SAXHandler):
+class Batch(SAXParser):
     PROG = 'batch'
 
     @argument('--pair', nargs='2+', metavar='ITEM', help='2 or more')

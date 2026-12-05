@@ -2,7 +2,7 @@ import io
 import pytest
 
 from saxargparse import (
-    Parser, SAXHandler, argument, help,
+    Parser, SAXParser, argument, help,
     Namespace, ArgumentError,
     OptionEvent, PositionalEvent,
     RequiredMissingEvent, WarningEvent,
@@ -160,7 +160,7 @@ def test_parse_into_prints_deprecation_warning(capsys):
 
 
 def test_sax_handler_on_warning_default_prints_to_stderr(capsys):
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('--legacy', flag=True, deprecated=True)     # ← flag=True
@@ -178,7 +178,7 @@ def test_sax_handler_on_warning_default_prints_to_stderr(capsys):
 def test_sax_handler_on_warning_override():
     seen = []
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('--legacy', flag=True, deprecated=True)     # ← flag=True
@@ -194,7 +194,7 @@ def test_sax_handler_on_warning_override():
 
 
 def test_sax_handler_required_missing_raises():
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('--config', required=True)
@@ -209,7 +209,7 @@ def test_sax_handler_required_missing_raises():
 def test_sax_handler_on_required_missing_override():
     seen = []
 
-    class CLI(SAXHandler):
+    class CLI(SAXParser):
         PROG = 'tool'
 
         @argument('--config', required=True)

@@ -3,10 +3,10 @@
 `-v` is on the parent → must come BEFORE the subcommand.
 `-m` is on Commit → comes AFTER.
 This mirrors argparse exactly."""
-from saxargparse import SAXHandler, argument
+from saxargparse import SAXParser, argument
 
 
-class Git(SAXHandler):
+class Git(SAXParser):
     PROG = 'git'
     SUBPARSERS_DEST = 'command'
     SUBPARSERS_REQUIRED = True
@@ -25,7 +25,7 @@ class Git(SAXHandler):
     def _no_pager(self, ev):
         self.no_pager = True
 
-    class Commit(SAXHandler):
+    class Commit(SAXParser):
         name = 'commit'
         help = 'record changes'
 

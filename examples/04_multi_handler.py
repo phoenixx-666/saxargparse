@@ -1,8 +1,8 @@
 """One option, two handlers: pick by whether a value follows."""
-from saxargparse import SAXHandler, argument
+from saxargparse import SAXParser, argument
 
 
-class Color(SAXHandler):
+class Color(SAXParser):
     PROG = 'color'
     color: str | None = None
 
