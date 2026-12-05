@@ -32,7 +32,7 @@ class Git(SAXParser):
 
 if __name__ == '__main__':
     print('--- --help ---')
-    print(Git()._compile().format_help())
+    print(Git().format_help())
     print('--- runtime ---')
 
     for argv in (['checkout', 'main'],

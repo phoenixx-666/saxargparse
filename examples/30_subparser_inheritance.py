@@ -55,7 +55,7 @@ class ProdGit(Git):
 
 if __name__ == '__main__':
     print('--- ProdGit --help ---')
-    print(ProdGit()._compile().format_help())
+    print(ProdGit().format_help())
     print('--- runtime ---')
 
     for argv in (['commit', '-m', 'wip', '--no-verify'],

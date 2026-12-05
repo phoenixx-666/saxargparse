@@ -496,6 +496,14 @@ class SAXParser:
             self.sink.__post_init__()
         return 0
 
+    def format_help(self) -> str:
+        """The `--help` text for this CLI, as a string."""
+        return self._compile().format_help()
+
+    def format_usage(self) -> str:
+        """The `usage:` line, as a string."""
+        return self._compile().format_usage()
+
 
 _SENTINEL = object()
 

@@ -31,4 +31,4 @@ if __name__ == '__main__':
     c.parse(['--trace', 'input.txt'])
     print(f'parsed: file={c.file!r}, trace={c.trace}')
     print()
-    print(c._compile().format_help())
+    print(c.format_help())

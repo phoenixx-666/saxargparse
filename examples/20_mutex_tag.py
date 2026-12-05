@@ -27,7 +27,7 @@ class CLI(SAXParser):
 
 
 if __name__ == '__main__':
-    print(CLI()._compile().format_help())
+    print(CLI().format_help())
     print()
 
     for argv in (['--json', 'a.txt'],

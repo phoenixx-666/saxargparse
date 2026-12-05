@@ -28,7 +28,7 @@ class Prod(Base):
 
 
 if __name__ == '__main__':
-    print(Prod()._compile().format_help())
+    print(Prod().format_help())
     print()
     for argv in (['--fast'], ['--turbo'], ['--fast', '--turbo'], []):
         p = Prod()

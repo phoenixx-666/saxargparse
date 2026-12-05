@@ -20,4 +20,4 @@ if __name__ == '__main__':
         c.parse(argv)
         print(f'{argv} → verbosity={c.verbosity!r}')
     print()
-    print(CLI()._compile().format_help())
+    print(CLI().format_help())
