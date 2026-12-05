@@ -9,9 +9,10 @@ from ._events import (
     ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
     RequiredMissingEvent, MutexViolationEvent, MutexRequiredEvent, WarningEvent,
+    SubparserStartEvent, SubparserEndEvent, SubparserUnknownEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
-from ._parser import Parser, ArgGroup, MutexGroup
+from ._parser import Parser, ArgGroup, MutexGroup, SubParsersAction
 from ._handler import SAXHandler, argument, help, version, arg_group, mutex_group
 
 __all__ = [
@@ -24,5 +25,7 @@ __all__ = [
     'Parser', 'SAXHandler', 'argument', 'help', 'version',
     'ArgGroup', 'MutexGroup',
     'MutexViolationEvent', 'MutexRequiredEvent',
+    'SubParsersAction',
+    'SubparserStartEvent', 'SubparserEndEvent', 'SubparserUnknownEvent',
     'arg_group', 'mutex_group',
 ]

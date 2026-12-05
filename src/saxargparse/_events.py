@@ -39,6 +39,21 @@ class VersionRequestedEvent:
     version: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class SubparserStartEvent:
+    action: Any                         # SubParsersAction
+    name: str                           # as typed (may be alias)
+    canonical_name: str                 # resolved canonical
+    parser: Any                         # child Parser (introspection only)
+
+
+@dataclass(frozen=True, slots=True)
+class SubparserEndEvent:
+    name: str                           # as typed
+    canonical_name: str
+    extras: list[str] = field(default_factory=list)
+
+
 # ---- errors ---------------------------------------------------------------
 @dataclass(frozen=True, slots=True)
 class ErrorEvent:
@@ -75,6 +90,12 @@ class NoMatchEvent(ErrorEvent):
 @dataclass(frozen=True, slots=True)
 class AtFileErrorEvent(ErrorEvent):
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class SubparserUnknownEvent(ErrorEvent):
+    name: str = ''
+    choices: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,8 +143,10 @@ class EndEvent:
 Event = (
     StartEvent | OptionEvent | PositionalEvent | DefaultEvent
     | HelpRequestedEvent | VersionRequestedEvent
+    | SubparserStartEvent | SubparserEndEvent
     | ErrorEvent | AmbiguousOptionEvent | WrongArgCountEvent
     | InvalidValueEvent | DuplicateEvent | NoMatchEvent | AtFileErrorEvent
+    | SubparserUnknownEvent
     | RequiredMissingEvent | MutexViolationEvent | MutexRequiredEvent
     | WarningEvent | UnknownOptionEvent | UnknownPositionalEvent
     | EndEvent

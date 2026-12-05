@@ -13,6 +13,7 @@ from ._events import (
     ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
     RequiredMissingEvent, MutexViolationEvent, MutexRequiredEvent,
+    SubparserStartEvent, SubparserEndEvent, SubparserUnknownEvent,
     WarningEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
@@ -43,6 +44,60 @@ class MutexGroup:
     @property
     def _group_actions(self) -> list['Action']:
         return self.actions
+
+
+class SubParsersAction(Action):
+    """Positional action dispatching to a child Parser by name."""
+
+    class _ChoicesPseudoAction(Action):
+        def __init__(self, name, aliases, help):
+            metavar = name
+            if aliases:
+                metavar += ' (%s)' % ', '.join(aliases)
+            super().__init__(
+                option_strings=[],
+                dest=name,
+                help=help,
+                metavar=metavar,
+            )
+
+    def __init__(self, *, dest=SUPPRESS, required=False,
+                 metavar=None, help=None):
+        self._parsers: dict[str, 'Parser'] = {}
+        self._canonical_of: dict[str, str] = {}
+        self._canonical_names: list[str] = []
+        self._explicit_metavar = metavar
+        self._subactions: list[SubParsersAction._ChoicesPseudoAction] = []
+        super().__init__(
+            option_strings=[],
+            dest=dest,
+            nargs=PARSER,
+            required=required,
+            metavar=metavar,
+            help=help,
+        )
+
+    def add_parser(self, name, child_parser, *, aliases=(),
+                   help=None, deprecated=False):
+        if name in self._parsers:
+            raise ValueError(f'duplicate subparser {name!r}')
+        for alias in aliases:
+            if alias in self._parsers:
+                raise ValueError(f'duplicate subparser alias {alias!r}')
+        self._parsers[name] = child_parser
+        self._canonical_of[name] = name
+        for alias in aliases:
+            self._parsers[alias] = child_parser
+            self._canonical_of[alias] = name
+        self._canonical_names.append(name)
+        if help is not None:
+            self._subactions.append(
+                self._ChoicesPseudoAction(name, aliases, help))
+        if self._explicit_metavar is None:
+            self.metavar = '{%s}' % ','.join(self._canonical_names)
+
+    def _get_subactions(self):
+        return self._subactions
 
 
 class Parser:
@@ -81,6 +136,7 @@ class Parser:
         self._arg_group_name_index: dict[str, str] = {}   # name -> id (user groups only)
         self._arg_group_order: list[str] = ['__positionals__', '__options__']
         self._mutex_groups: dict[str, MutexGroup] = {}
+        self._subparsers_action: SubParsersAction | None = None
 
         if add_help:
             self.add_action(HelpAction(['-h', '--help']))
@@ -188,6 +244,32 @@ class Parser:
         )
         self._mutex_groups[id] = mg
         return mg
+
+    def add_subparsers(self, *, dest=SUPPRESS, required=False,
+                       title=None, description=None,
+                       metavar=None, help=None) -> SubParsersAction:
+        if self._subparsers_action is not None:
+            raise ValueError('only one subparsers group per parser')
+        action = SubParsersAction(
+            dest=dest, required=required,
+            metavar=metavar, help=help,
+        )
+        self._subparsers_action = action
+        self._actions.append(action)
+        if title is not None or description is not None:
+            gid = '__subparsers__'
+            group = ArgGroup(
+                id=gid,
+                name=title or 'subcommands',
+                title=title or 'subcommands',
+                description=description,
+            )
+            self._arg_groups[gid] = group
+            self._arg_group_order.append(gid)
+            group.actions.append(action)
+        else:
+            self._arg_groups['__positionals__'].actions.append(action)
+        return action
 
     # ---- copy helpers
     def _get_positional_kwargs(self, dest, **kwargs):
@@ -580,6 +662,42 @@ class Parser:
                 yield from fire(action, values, opt_string)
             return start + 1 + arg_count
 
+        def fire_subparser(action, raw):
+            seen_actions.add(action)
+            if not raw:
+                if action.required:
+                    canonical = action._canonical_names
+                    yield SubparserUnknownEvent(
+                        None,
+                        f'a subcommand is required; choose from: '
+                        f'{", ".join(canonical)}',
+                        name='',
+                        choices=tuple(canonical),
+                    )
+                return
+            name = raw[0]
+            child_args = raw[1:]
+            child_parser = action._parsers.get(name)
+            if child_parser is None:
+                canonical = action._canonical_names
+                yield SubparserUnknownEvent(
+                    None,
+                    f'unknown subcommand: {name!r}; choose from: '
+                    f'{", ".join(canonical)}',
+                    name=name,
+                    choices=tuple(canonical),
+                )
+                return
+            canonical = action._canonical_of[name]
+            yield SubparserStartEvent(action, name, canonical, child_parser)
+            child_extras: list[str] = []
+            for ev in child_parser.iter_events(child_args):
+                if isinstance(ev, EndEvent):
+                    child_extras = ev.extras
+                yield ev
+            yield SubparserEndEvent(name, canonical, child_extras)
+            extras.extend(child_extras)
+
         # ---- consume_positionals (unchanged — single handler per slot)
         positionals = [a for a in self._actions if not a.option_strings]
 
@@ -594,6 +712,9 @@ class Parser:
                     if pattern.find('-', start, start + n) >= 0:
                         raw.remove('--')
                 start += n
+                if isinstance(action, SubParsersAction):
+                    yield from fire_subparser(action, raw)
+                    continue
                 try:
                     values = get_values(action, raw)
                 except ArgumentError as err:
@@ -629,6 +750,8 @@ class Parser:
 
         for action in self._actions:
             if action in seen_actions or action.default is SUPPRESS:
+                continue
+            if isinstance(action, SubParsersAction):
                 continue
             value = action.default
             if isinstance(value, str):
@@ -675,6 +798,7 @@ class Parser:
                     f'Use SAXHandler with method bodies for that pattern.'
                 )
 
+        final_extras: list[str] = []
         for ev in self.iter_events(args):
             if isinstance(ev, (OptionEvent, PositionalEvent)):
                 self._apply(target, ev.action, ev.values,
@@ -682,6 +806,9 @@ class Parser:
             elif isinstance(ev, DefaultEvent):
                 if not hasattr(target, ev.action.dest):
                     setattr(target, ev.action.dest, ev.value)
+            elif isinstance(ev, SubparserStartEvent):
+                if ev.action.dest is not SUPPRESS:
+                    setattr(target, ev.action.dest, ev.canonical_name)
             elif isinstance(ev, HelpRequestedEvent):
                 sys.stdout.write(self.format_help())
                 raise SystemExit(0)
@@ -692,11 +819,13 @@ class Parser:
                 sys.stderr.write(f'{self.prog}: warning: {ev.message}\n')
             elif isinstance(ev, ErrorEvent):
                 raise ArgumentError(ev.action, ev.message)
-            elif isinstance(ev, EndEvent) and ev.extras:
-                    raise ArgumentError(
-                        None,
-                        f'unrecognized arguments: {" ".join(ev.extras)}',
-                    )
+            elif isinstance(ev, EndEvent):
+                final_extras = ev.extras       # keep overwriting; last wins
+        if final_extras:
+            raise ArgumentError(
+                None,
+                f'unrecognized arguments: {" ".join(final_extras)}',
+            )
 
         if hasattr(target, '__post_init__'):
             target.__post_init__()

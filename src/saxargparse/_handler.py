@@ -1,18 +1,19 @@
 import sys
 
 from ._action import Action, HelpAction, VersionAction
-from ._constants import ArgumentError
+from ._constants import ArgumentError, SUPPRESS
 from ._events import (
     StartEvent, OptionEvent, PositionalEvent, DefaultEvent,
     HelpRequestedEvent, VersionRequestedEvent,
     ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
     RequiredMissingEvent, MutexViolationEvent, MutexRequiredEvent,
+    SubparserStartEvent, SubparserEndEvent, SubparserUnknownEvent,
     WarningEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
 from ._formatter import HelpFormatter
-from ._parser import Parser
+from ._parser import Parser, SubParsersAction
 
 
 _ERROR_HOOKS = (
@@ -22,6 +23,7 @@ _ERROR_HOOKS = (
     (DuplicateEvent,         'on_duplicate'),
     (NoMatchEvent,           'on_no_match'),
     (AtFileErrorEvent,       'on_at_file_error'),
+    (SubparserUnknownEvent,  'on_subparser_unknown'),
     (MutexViolationEvent,    'on_mutex_violation'),
     (MutexRequiredEvent,     'on_required_missing'),
     (RequiredMissingEvent,   'on_required_missing'),
@@ -282,13 +284,21 @@ mutex_group = _MutexGroupNamespace()
 
 
 def _collect_action_methods(cls):
-    seen: set[int] = set()
+    """Walk MRO most-derived-first; a subclass method shadows a base method
+    of the same name. Returns base-first order for rendering."""
+    seen_names: set[str] = set()
+    per_class: list[list[_ActionMethod]] = []
+    for base in cls.__mro__:
+        methods: list[_ActionMethod] = []
+        for name, value in vars(base).items():
+            if isinstance(value, _ActionMethod) and name not in seen_names:
+                seen_names.add(name)
+                methods.append(value)
+        if methods:
+            per_class.append(methods)
     out: list[_ActionMethod] = []
-    for base in reversed(cls.__mro__):
-        for value in vars(base).values():
-            if isinstance(value, _ActionMethod) and id(value) not in seen:
-                seen.add(id(value))
-                out.append(value)
+    for methods in reversed(per_class):
+        out.extend(methods)
     return out
 
 
@@ -303,11 +313,26 @@ class SAXHandler:
     AUTO_HELP: bool = True
     EAGER_HELP: bool = True
 
+    # subparser config
+    SUBPARSERS_DEST: str = SUPPRESS
+    SUBPARSERS_REQUIRED: bool = False
+    SUBPARSERS_TITLE: str | None = None
+    SUBPARSERS_DESCRIPTION: str | None = None
+    SUBPARSERS_METAVAR: str | None = None
+    SUBPARSERS_HELP: str | None = None
+
     def __init__(self, sink=None, parent=None):
         self.parent = parent
-        self.sink = sink if sink is not None else self
+        if sink is not None:
+            self.sink = sink
+        elif parent is not None:
+            self.sink = parent.sink
+        else:
+            self.sink = self
         self._parser: Parser | None = None
         self._action_methods: dict[Action, object] = {}
+        self._subhandlers: dict[str, SAXHandler] = {}
+        self._stack: list[SAXHandler] = [self]
 
     # ---- lifecycle hooks --------------------------------------------------
     def on_start(self, ev: StartEvent) -> None: ...
@@ -324,6 +349,9 @@ class SAXHandler:
     def on_default(self, ev: DefaultEvent) -> None:
         # Defaults do NOT dispatch to action methods; override here to see them.
         pass
+
+    def on_subparser_start(self, ev: SubparserStartEvent) -> None: ...
+    def on_subparser_end(self, ev: SubparserEndEvent) -> None: ...
 
     # ---- error hooks ------------------------------------------------------
     # Base hook — the fallback for every ErrorEvent subclass. Raises by
@@ -351,6 +379,9 @@ class SAXHandler:
     def on_at_file_error(self, ev: AtFileErrorEvent) -> None:
         self.on_error(ev)
 
+    def on_subparser_unknown(self, ev: SubparserUnknownEvent) -> None:
+        self.on_error(ev)
+
     def on_required_missing(self, ev: RequiredMissingEvent) -> None:
         self.on_error(ev)
 
@@ -371,43 +402,56 @@ class SAXHandler:
 
     # ---- dispatch ---------------------------------------------------------
     def _dispatch(self, ev) -> None:
-        # unknown notifications (not ErrorEvent)
-        if isinstance(ev, UnknownOptionEvent):
-            return self.on_unknown_option(ev)
-        if isinstance(ev, UnknownPositionalEvent):
-            return self.on_unknown_positional(ev)
-        if isinstance(ev, WarningEvent):
-            return self.on_warning(ev)
+        top = self._stack[-1]
 
-        # errors: specific hook first, then on_error fallback
+        if isinstance(ev, UnknownOptionEvent):
+            return top.on_unknown_option(ev)
+        if isinstance(ev, UnknownPositionalEvent):
+            return top.on_unknown_positional(ev)
+        if isinstance(ev, WarningEvent):
+            return top.on_warning(ev)
+
         if isinstance(ev, ErrorEvent):
             for cls, hook_name in _ERROR_HOOKS:
                 if isinstance(ev, cls):
-                    return getattr(self, hook_name)(ev)
-            return self.on_error(ev)
+                    return getattr(top, hook_name)(ev)
+            return top.on_error(ev)
 
-        # lifecycle
+        if isinstance(ev, SubparserStartEvent):
+            if ev.action.dest is not SUPPRESS:
+                setattr(top, ev.action.dest, ev.canonical_name)
+                if top.sink is not top:
+                    setattr(top.sink, ev.action.dest, ev.canonical_name)
+            child = top._subhandlers.get(ev.name)
+            if child is None:
+                raise RuntimeError(
+                    f'no handler for subparser {ev.name!r}')
+            top.on_subparser_start(ev)
+            self._stack.append(child)
+            return
+
+        if isinstance(ev, SubparserEndEvent):
+            self._stack.pop()
+            self._stack[-1].on_subparser_end(ev)
+            return
+
         if isinstance(ev, StartEvent):
-            return self.on_start(ev)
+            return top.on_start(ev)
         if isinstance(ev, EndEvent):
-            return self.on_end(ev)
-
-        # defaults: dedicated hook (NOT action methods)
+            return top.on_end(ev)
         if isinstance(ev, DefaultEvent):
-            return self.on_default(ev)
+            return top.on_default(ev)
 
-        # help / version: user-declared @help/@version method first, then hook
         if isinstance(ev, (HelpRequestedEvent, VersionRequestedEvent)):
-            method = self._action_methods.get(ev.action)
+            method = top._action_methods.get(ev.action)
             if method is not None:
                 return method(ev)
             if isinstance(ev, HelpRequestedEvent):
-                return self.on_help(ev)
-            return self.on_version(ev)
+                return top.on_help(ev)
+            return top.on_version(ev)
 
-        # action events: method body if declared, else no-op
         if isinstance(ev, (OptionEvent, PositionalEvent)):
-            method = self._action_methods.get(ev.action)
+            method = top._action_methods.get(ev.action)
             if method is not None:
                 method(ev)
             return
@@ -433,6 +477,7 @@ class SAXHandler:
         return parser
 
     def parse(self, args=None):
+        self._stack = [self]
         for ev in self._compile().iter_events(args):
             self._dispatch(ev)
         return self.sink
@@ -452,7 +497,64 @@ class SAXHandler:
         return 0
 
 
+_SENTINEL = object()
+
+
+def _subparser_name(attr_name: str, cls: type) -> str | None:
+    name = getattr(cls, 'name', _SENTINEL)
+    if name is _SENTINEL:
+        return attr_name
+    if name is None:
+        return None
+    if not isinstance(name, str):
+        raise TypeError(
+            f'subparser class {cls.__qualname__}: name must be str or None, '
+            f'got {type(name).__name__}')
+    return name
+
+
+def _collect_subparsers(cls: type) -> dict[str, type]:
+    subparsers: dict[str, type] = {}
+    origin: dict[str, type] = {}       # name -> declaring base class
+
+    for base in reversed(cls.__mro__):
+        for attr_name, value in vars(base).items():
+            if not (isinstance(value, type)
+                    and issubclass(value, SAXHandler)
+                    and value is not SAXHandler):
+                continue
+            name = _subparser_name(attr_name, value)
+            if name is None:
+                continue
+            prev_base = origin.get(name)
+            prev_cls = subparsers.get(name)
+            if (prev_base is not None
+                    and prev_base is base
+                    and prev_cls is not value):
+                raise ValueError(
+                    f'duplicate subparser name {name!r} in '
+                    f'{base.__qualname__}: '
+                    f'{prev_cls.__qualname__} vs {value.__qualname__}'
+                )
+            subparsers[name] = value
+            origin[name] = base
+
+    # Same class under two names → user probably meant aliases=
+    by_class: dict[type, list[str]] = {}
+    for name, sub_cls in subparsers.items():
+        by_class.setdefault(sub_cls, []).append(name)
+    for sub_cls, names in by_class.items():
+        if len(names) > 1:
+            raise ValueError(
+                f'subparser class {sub_cls.__qualname__} registered under '
+                f'multiple names {names}; use aliases= instead'
+            )
+
+    return subparsers
+
+
 def _walk(handler: SAXHandler, parser: Parser) -> None:
+    handler._parser = parser
     methods = _collect_action_methods(type(handler))
 
     # ---- Auto-help / auto-version (first, argparse order)
@@ -470,6 +572,43 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
         parser.add_action(VersionAction(['--version'],
                                         version=handler.VERSION))
 
+    # ---- Subparsers (after auto-help so usage line ordering matches argparse)
+    subparsers = _collect_subparsers(type(handler))
+    if subparsers:
+        sa_action = parser.add_subparsers(
+            dest=handler.SUBPARSERS_DEST,
+            required=handler.SUBPARSERS_REQUIRED,
+            title=handler.SUBPARSERS_TITLE,
+            description=handler.SUBPARSERS_DESCRIPTION,
+            metavar=handler.SUBPARSERS_METAVAR,
+            help=handler.SUBPARSERS_HELP,
+        )
+        for name, sub_cls in subparsers.items():
+            aliases = tuple(getattr(sub_cls, 'aliases', ()) or ())
+            sub_help = getattr(sub_cls, 'help', None)
+            sub_deprecated = getattr(sub_cls, 'deprecated', False)
+
+            child_handler = sub_cls(parent=handler)
+            child_parser = Parser(
+                prog=f'{parser.prog} {name}',
+                usage=getattr(sub_cls, 'USAGE', None),
+                description=getattr(sub_cls, 'DESCRIPTION', None),
+                epilog=getattr(sub_cls, 'EPILOG', None),
+                add_help=False,
+                eager_help=getattr(sub_cls, 'EAGER_HELP', True),
+                formatter_class=getattr(sub_cls, 'FORMATTER', None) or HelpFormatter,
+                color=getattr(sub_cls, 'COLOR', True),
+            )
+            _walk(child_handler, child_parser)
+
+            sa_action.add_parser(
+                name, child_parser,
+                aliases=aliases, help=sub_help, deprecated=sub_deprecated,
+            )
+            handler._subhandlers[name] = child_handler
+            for alias in aliases:
+                handler._subhandlers[alias] = child_handler
+
     # ---- Pass 1: resolve arg + mutex groups and per-method memberships
     arg_defs: dict[str, _ArgGroupSpec] = {}
     arg_modes: dict[str, str] = {}
@@ -482,7 +621,7 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
     mutex_arg_group: dict[str, str | None] = {}
     mutex_membership: dict[int, str | None] = {}
 
-    def resolve_arg(spec: _ArgGroupSpec, mode: str) -> str:
+    def resolve_arg(spec, mode):
         if spec.id in arg_defs:
             existing = arg_defs[spec.id]
         elif spec.name in arg_name_to_id:
@@ -492,7 +631,6 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
             arg_modes[spec.id] = mode
             arg_name_to_id[spec.name] = spec.id
             return spec.id
-
         if arg_modes[existing.id] == 'tag' and mode == 'begin':
             raise ValueError(
                 f'arg group {existing.id!r} was created via @arg_group.tag; '
@@ -516,8 +654,7 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
                     f'({existing.description!r} vs {spec.description!r})')
         return existing.id
 
-    def resolve_mutex(spec: _MutexGroupSpec, mode: str,
-                      arg_group_id: str | None) -> str:
+    def resolve_mutex(spec, mode, arg_group_id):
         if spec.id in mutex_defs:
             existing = mutex_defs[spec.id]
         elif spec.name and spec.name in mutex_name_to_id:
@@ -529,7 +666,6 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
             if spec.name:
                 mutex_name_to_id[spec.name] = spec.id
             return spec.id
-
         if mutex_modes[existing.id] == 'tag' and mode == 'begin':
             raise ValueError(
                 f'mutex group {existing.id!r} was created via @mutex_group; '
@@ -550,22 +686,16 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
             existing.name = spec.name
         return existing.id
 
-    current_arg: str | None = None
-    current_arg_owner = None
-    current_mutex: str | None = None
-    current_mutex_owner = None
+    current_arg = current_arg_owner = None
+    current_mutex = current_mutex_owner = None
     last_owner = None
 
     for m in methods:
-        # class boundary auto-closes any open brackets
         if last_owner is not None and m.owner is not last_owner:
-            current_arg = None
-            current_arg_owner = None
-            current_mutex = None
-            current_mutex_owner = None
+            current_arg = current_arg_owner = None
+            current_mutex = current_mutex_owner = None
         last_owner = m.owner
 
-        # -- arg_group.begin
         if m.begin_group is not None:
             if current_mutex is not None:
                 raise ValueError(
@@ -575,7 +705,6 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
             current_arg = gid
             current_arg_owner = m.owner
 
-        # -- mutex_group.begin
         if m.begin_mutex is not None:
             if current_mutex is not None:
                 raise ValueError(
@@ -585,7 +714,6 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
             current_mutex = mgid
             current_mutex_owner = m.owner
 
-        # -- tag arg group
         if m.tagged_group is not None:
             if current_arg is not None:
                 raise ValueError(
@@ -598,7 +726,6 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
         else:
             arg_membership[id(m)] = None
 
-        # -- tag mutex
         if m.tagged_mutex is not None:
             if current_mutex is not None:
                 raise ValueError(
@@ -611,7 +738,6 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
         else:
             mutex_membership[id(m)] = None
 
-        # -- end arg group
         if m.end_group:
             if current_mutex is not None:
                 raise ValueError(
@@ -621,17 +747,14 @@ def _walk(handler: SAXHandler, parser: Parser) -> None:
                 raise ValueError(
                     f'{m.func.__qualname__}: @arg_group.end with no '
                     f'matching @arg_group.begin')
-            current_arg = None
-            current_arg_owner = None
+            current_arg = current_arg_owner = None
 
-        # -- end mutex
         if m.end_mutex:
             if current_mutex is None:
                 raise ValueError(
                     f'{m.func.__qualname__}: @mutex_group.end with no '
                     f'matching @mutex_group.begin')
-            current_mutex = None
-            current_mutex_owner = None
+            current_mutex = current_mutex_owner = None
 
     if current_mutex is not None and current_mutex_owner is type(handler):
         raise ValueError(
