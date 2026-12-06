@@ -55,11 +55,18 @@ dev = [
     "mypy>=1.10",
     "ruff>=0.5",
 ]
+docs = [
+    "mkdocs>=1.6",
+    "mkdocs-material>=9.5",
+    "mkdocstrings[python]>=0.26",
+]
 
 [project.urls]
-Repository = "https://github.com/you/saxargparse"
-Issues = "https://github.com/you/saxargparse/issues"
-Changelog = "https://github.com/you/saxargparse/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/phoenixx-666/saxargparse"
+Documentation = "https://saxargparse.readthedocs.io/"
+Repository = "https://github.com/phoenixx-666/saxargparse"
+Issues = "https://github.com/phoenixx-666/saxargparse/issues"
+Changelog = "https://github.com/phoenixx-666/saxargparse/blob/main/CHANGELOG.md"
 
 # -----------------------------------------------------------------------------
 # Wheel / sdist layout (src-layout)
@@ -72,6 +79,9 @@ include = [
     "src/saxargparse",
     "tests",
     "examples",
+    "docs",
+    "mkdocs.yml",
+    ".readthedocs.yaml",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
