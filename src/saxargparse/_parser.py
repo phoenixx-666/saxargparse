@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 from dataclasses import dataclass, field
 import re
 import sys
@@ -784,21 +785,27 @@ class Parser:
         yield EndEvent(extras)
 
     # ---------------------------------------------------------------- fold
-    def parse_into(self, target, args=None):
-        if isinstance(target, type):
-            target = target()
+    def _fold_events(self, target, args=None):
+        """Fold iter_events into target. Returns the extras list.
 
-        # multi-handler is not supported by parse_into — flag form yields
-        # True, value form yields ['red'] on the same dest → not type-stable
+        Shared by parse_into, parse_args, parse_known_args. Does NOT
+        check extras or call __post_init__ — those are per-method policy.
+
+        Raises ArgumentError on any ErrorEvent, SystemExit(0) on help/version.
+        Raises NotImplementedError if the parser has multi-handler options.
+        """
+        # Multi-handler options write incompatible types to the same dest;
+        # attribute-based folding can't give a coherent result.
         for opt, actions in self._option_string_actions.items():
             if len(actions) > 1:
                 raise NotImplementedError(
-                    f'parse_into does not support multi-handler options; '
-                    f'{opt!r} maps to {len(actions)} handlers. '
-                    f'Use SAXHandler with method bodies for that pattern.'
+                    f'multi-handler options are not supported by '
+                    f'attribute-based parsing; {opt!r} maps to '
+                    f'{len(actions)} handlers. '
+                    f'Use SAXParser with method bodies.'
                 )
 
-        final_extras: list[str] = []
+        extras: list[str] = []
         for ev in self.iter_events(args):
             if isinstance(ev, (OptionEvent, PositionalEvent)):
                 self._apply(target, ev.action, ev.values,
@@ -820,16 +827,69 @@ class Parser:
             elif isinstance(ev, ErrorEvent):
                 raise ArgumentError(ev.action, ev.message)
             elif isinstance(ev, EndEvent):
-                final_extras = ev.extras       # keep overwriting; last wins
-        if final_extras:
+                extras = ev.extras       # last EndEvent wins (top-level)
+        return extras
+
+    def parse_into(self, target, args=None):
+        """Fold the event stream into `target` using argparse semantics.
+
+        - OptionEvent / PositionalEvent → setattr(target, dest, values)
+        - DefaultEvent → setattr if absent
+        - SubparserStartEvent → setattr(target, dest, canonical_name)
+        - WarningEvent → write to stderr
+        - HelpRequestedEvent / VersionRequestedEvent → print + SystemExit(0)
+        - ErrorEvent → raise ArgumentError
+        - Non-empty EndEvent.extras → raise ArgumentError
+        - Calls target.__post_init__() once at end if defined
+
+        `target` can be a class (instantiated) or an instance (mutated).
+        Multi-handler options raise NotImplementedError.
+        """
+        if isinstance(target, type):
+            target = target()
+        extras = self._fold_events(target, args)
+        if extras:
             raise ArgumentError(
                 None,
-                f'unrecognized arguments: {" ".join(final_extras)}',
+                f'unrecognized arguments: {" ".join(extras)}',
             )
-
         if hasattr(target, '__post_init__'):
             target.__post_init__()
         return target
+
+    def parse_args(self, args=None, namespace=None):
+        """Parse args into a Namespace. Mirrors argparse's parse_args.
+
+        Returns a Namespace. Raises ArgumentError on any parse error,
+        including unrecognized tokens.
+
+        Unlike ``parse_into``, this method does **not** call
+        ``namespace.__post_init__()`` — it's argparse-compatible, no magic.
+        Use ``parse_into(Config, args)`` when you want dataclass validation.
+
+        Pass ``namespace=`` to mutate an existing Namespace instead of
+        creating a fresh one.
+        """
+        if namespace is None:
+            namespace = Namespace()
+        extras = self._fold_events(namespace, args)
+        if extras:
+            raise ArgumentError(
+                None,
+                f'unrecognized arguments: {" ".join(extras)}',
+            )
+        return namespace
+
+    def parse_known_args(self, args=None, namespace=None):
+        """Parse args, returning (Namespace, extras).
+
+        Mirrors argparse's parse_known_args. Unrecognized tokens go into
+        the returned extras list; all other parse errors raise ArgumentError.
+        """
+        if namespace is None:
+            namespace = Namespace()
+        extras = self._fold_events(namespace, args)
+        return namespace, extras
 
     def _apply(self, target, action, values, option_string):
         if action.nargs == 0:

@@ -1,4 +1,11 @@
-"""Shared constants. Copied from CPython's argparse backport (PSF-2.0)."""
+# SPDX-License-Identifier: PSF-2.0
+# Copyright (c) 2001 Python Software Foundation; All Rights Reserved
+# Adapted from CPython Lib/argparse.py — see NOTICE for changes.
+#
+# Constants and utility classes copied or adapted from CPython's argparse.
+# The PSF-2.0-licensed content lives in _get_action_name, ArgumentError,
+# ArgumentTypeError, Namespace, and _prog_name.
+
 from gettext import gettext as _
 
 SUPPRESS = '==SUPPRESS=='

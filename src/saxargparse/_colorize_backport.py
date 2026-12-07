@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """
 Minimal stand-in for CPython's ``_colorize`` module, for Python < 3.13.
 

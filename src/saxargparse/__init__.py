@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 from ._constants import (
     SUPPRESS, OPTIONAL, ZERO_OR_MORE, ONE_OR_MORE, PARSER, REMAINDER,
     ArgumentError, ArgumentTypeError, Namespace,
@@ -14,6 +15,7 @@ from ._events import (
 )
 from ._parser import Parser, ArgGroup, MutexGroup, SubParsersAction
 from ._sax import SAXParser, argument, help, version, arg_group, mutex_group
+from ._compat import ArgumentParser
 
 __all__ = [
     'SUPPRESS', 'OPTIONAL', 'ZERO_OR_MORE', 'ONE_OR_MORE', 'PARSER',
@@ -21,11 +23,15 @@ __all__ = [
     'Action', 'HelpAction', 'VersionAction', 'make_action',
     'StartEvent', 'OptionEvent', 'PositionalEvent', 'DefaultEvent',
     'HelpRequestedEvent', 'VersionRequestedEvent', 'ErrorEvent',
+    'AmbiguousOptionEvent', 'WrongArgCountEvent',
     'EndEvent', 'Event',
-    'Parser', 'SAXParser', 'argument', 'help', 'version',
+    'Parser', 'SAXParser', 'ArgumentParser' 'argument', 'help', 'version',
     'ArgGroup', 'MutexGroup',
     'MutexViolationEvent', 'MutexRequiredEvent',
+    'InvalidValueEvent', 'DuplicateEvent', 'NoMatchEvent', 'AtFileErrorEvent',
+    'RequiredMissingEvent', 'WarningEvent',
+    'UnknownOptionEvent', 'UnknownPositionalEvent',
     'SubParsersAction',
     'SubparserStartEvent', 'SubparserEndEvent', 'SubparserUnknownEvent',
-    'arg_group', 'mutex_group',
+    'argument', 'arg_group', 'mutex_group',
 ]

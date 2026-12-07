@@ -1,12 +1,14 @@
-"""Recognizer primitives copied from CPython's Lib/argparse.py (PSF-2.0).
-
-Only the parts required for token classification, nargs matching, value
-conversion and choice validation are retained. No argparse Action
-subclasses; no registry; no Namespace mutation.
-
-Do not reformat this file — the point of the verbatim copy is that
-`diff` against upstream `argparse.py` stays tiny.
-"""
+# SPDX-License-Identifier: PSF-2.0
+# Copyright (c) 2001 Python Software Foundation; All Rights Reserved
+# Adapted from CPython Lib/argparse.py — see NOTICE for changes.
+#
+# Recognizer primitives copied from CPython's Lib/argparse.py (PSF-2.0).
+# Only the parts required for token classification, nargs matching, value
+# conversion and choice validation are retained. No argparse Action
+# subclasses; no registry; no Namespace mutation.
+#
+# Do not reformat this file — the point of the verbatim copy is that
+# `diff` against upstream `argparse.py` stays tiny.
 
 import re
 from gettext import gettext as _, ngettext

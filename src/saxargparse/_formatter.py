@@ -1,11 +1,13 @@
-"""HelpFormatter family, copied from CPython's Lib/argparse.py (PSF-2.0).
-
-Verbatim copy with two adaptations:
-  - `import _colorize` → local `_colorize_backport` shim
-  - `from argparse import SUPPRESS` → `. _constants.SUPPRESS`
-
-Do not reformat — diff against upstream must stay tiny.
-"""
+# SPDX-License-Identifier: PSF-2.0
+# Copyright (c) 2001 Python Software Foundation; All Rights Reserved
+# Adapted from CPython Lib/argparse.py — see NOTICE for changes.
+#
+# HelpFormatter family, copied from CPython's Lib/argparse.py (PSF-2.0).
+# Verbatim copy with two adaptations:
+#   - `import _colorize` → local `_colorize_backport` shim
+#   - `from argparse import SUPPRESS` → `._constants.SUPPRESS`
+#
+# Do not reformat — diff against upstream must stay tiny.
 
 import re as _re
 from gettext import gettext as _

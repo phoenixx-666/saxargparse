@@ -1,0 +1,60 @@
+saxargparse
+Copyright (c) 2026 phoenixx-666
+
+This distribution contains code under two licenses.
+
+MIT License
+-----------
+
+Original code in this distribution — the SAXParser class hierarchy, the
+event model, the parser engine's event-driven structure, the declarative
+decorator surface (@argument, @help, @version, @arg_group, @mutex_group),
+the argparse-compat facade, the CLI, tests, examples, and documentation —
+is licensed under the MIT License. See the LICENSE file for the full text.
+
+Python Software Foundation License Version 2
+--------------------------------------------
+
+The following files contain code copied or adapted from CPython's
+Lib/argparse.py, which is licensed under the Python Software Foundation
+License Version 2:
+
+  - src/saxargparse/_recognizer.py
+  - src/saxargparse/_formatter.py
+  - src/saxargparse/_constants.py
+
+See the LICENSE-PSF file for the full text, including the copyright
+notice "Copyright (c) 2001 Python Software Foundation; All Rights Reserved."
+
+Adaptations made to the copied code:
+
+  _recognizer.py — extracted the token classifier, nargs matcher, value
+  converter, and choice validator from CPython's ArgumentParser methods
+  into free functions. Removed the argparse Action class hierarchy, the
+  'action' registry, and all namespace mutation. The recognizer logic
+  itself is unchanged.
+
+  _formatter.py — copied verbatim. Only the two import lines differ:
+  '_colorize' is imported from the local backport shim, and SUPPRESS is
+  imported from _constants. All rendering logic is unchanged.
+
+  _constants.py — contains verbatim copies of _get_action_name,
+  ArgumentError, ArgumentTypeError, Namespace, and _prog_name from
+  CPython's argparse. Constant values (SUPPRESS, OPTIONAL, etc.) are
+  included for compatibility.
+
+Combined licensing
+------------------
+
+The distribution as a whole is licensed under the SPDX expression:
+
+    MIT AND PSF-2.0
+
+Downstream users must comply with the MIT terms for the original code
+and the PSF-2.0 terms for the copied portions. Both are permissive
+licenses with attribution requirements and no copyleft obligations.
+
+The MIT-licensed portions of this distribution may be redistributed
+under the MIT License alone; the PSF-2.0-licensed portions must be
+redistributed under PSF-2.0 terms (retaining the copyright notice and
+license text).
