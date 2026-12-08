@@ -1,22 +1,81 @@
 # SPDX-License-Identifier: MIT
+"""The declarative layer — :class:`SAXParser` and its decorators.
+
+:class:`SAXParser` is a class you subclass. Each ``@argument`` decorator
+on a method declares one action; each method body is the handler for
+that action's events. The class compiles to a :class:`~saxargparse.Parser`
+on first ``parse()`` call via :func:`_walk`, which reads the decorated
+methods off the class, registers them on a fresh parser, and wires the
+handler's ``_dispatch`` to them.
+
+**The three-layer story**
+
+1. **Decorators** (``@argument``, ``@help``, ``@version``,
+   ``@arg_group``, ``@mutex_group``) attach metadata to methods without
+   changing them. Each decorator returns an :class:`_ActionMethod`
+   descriptor — a thin wrapper that holds the original function plus a
+   list of :class:`_Spec` instances, one per decorator.
+
+2. **The walker** (:func:`_walk`) runs once, at compile time. It walks
+   the class's MRO, resolves group membership, detects subparser
+   classes, and calls ``Parser.add_argument`` / ``add_action`` /
+   ``add_arg_group`` / ``add_mutex_group`` / ``add_subparsers`` to
+   build the underlying parser.
+
+3. **The dispatch model** runs at parse time. ``SAXParser.parse()``
+   iterates ``iter_events()`` and hands each event to ``_dispatch``,
+   which routes :class:`ErrorEvent` subclasses to their specific
+   hooks, non-error notifications to their hooks, defaults to
+   ``on_default``, help/version to ``on_help``/``on_version`` (or the
+   ``@help``/``@version`` method body), action events to the bound
+   ``@argument`` method, and subparser start/end to the handler stack.
+
+**Why decorators on methods, not descriptors on class attributes?**
+
+An earlier design proposed ``verbose = Argument('-v', '--verbose', flag=True)``
+as a class-level descriptor (Typer-style). It was rejected because:
+
+- Method bodies are where the *behavior* lives. Separating declaration
+  (attribute) from behavior (method) means two registries, two
+  lookups, two test surfaces.
+- Stacking is natural on methods (``@argument('-v') @argument('-q') def
+  _verbosity``) but impossible on class-level descriptors without a
+  metaclass.
+- Subparsers, groups, and mutex groups are all naturally expressed as
+  decorators on methods too. Uniformity beats elegance in one case.
+
+The decorator approach won.
+
+**Group namespace objects.** ``arg_group`` and ``mutex_group`` are
+singletons of :class:`_ArgGroupNamespace` / :class:`_MutexGroupNamespace`,
+each callable as the tagging form and with ``.begin()`` / ``.end()``
+methods for bracket mode. They are not classes you instantiate — you
+never write ``arg_group(...)`` expecting an instance back. See each
+namespace class's docstring for the three usage modes.
+"""
+
 import sys
 
 from ._action import Action, HelpAction, VersionAction
-from ._constants import ArgumentError, SUPPRESS
+from ._constants import SUPPRESS, ArgumentError
 from ._events import (
     StartEvent, OptionEvent, PositionalEvent, DefaultEvent,
     HelpRequestedEvent, VersionRequestedEvent,
+    SubparserStartEvent, SubparserEndEvent,
     ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
-    RequiredMissingEvent, MutexViolationEvent, MutexRequiredEvent,
-    SubparserStartEvent, SubparserEndEvent, SubparserUnknownEvent,
-    WarningEvent,
-    UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
+    SubparserUnknownEvent, RequiredMissingEvent,
+    MutexViolationEvent, MutexRequiredEvent,
+    WarningEvent, UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
 from ._formatter import HelpFormatter
 from ._parser import Parser, SubParsersAction
 
 
+#: Ordered list of ``(error_event_class, hook_name)`` — dispatch tries
+#: each in turn, falling through to ``on_error`` when none match.
+#: Order matters: subclasses before base classes, ``MutexRequiredEvent``
+#: before ``RequiredMissingEvent``.
 _ERROR_HOOKS = (
     (AmbiguousOptionEvent,   'on_ambiguous_option'),
     (WrongArgCountEvent,     'on_wrong_arg_count'),
@@ -31,13 +90,27 @@ _ERROR_HOOKS = (
 )
 
 
-# ------------------------------------------------------------- spec kinds
+# ---------------------------------------------------------------------------
+# Spec kinds — one per decorator family
+# ---------------------------------------------------------------------------
+
 class _Spec:
+    """Base for decorator metadata. One per decorator application.
+
+    A method with three stacked ``@argument`` decorators carries three
+    :class:`_ArgumentSpec` instances. :func:`_walk` calls
+    :meth:`build` on each to produce one :class:`Action` per spec.
+    """
+
     def build(self, parser: Parser, group: str | None = None,
-              mutex: str | None = None) -> Action: ...
+              mutex: str | None = None) -> Action:
+        """Construct and register the action on ``parser``."""
+        ...
 
 
 class _ArgumentSpec(_Spec):
+    """Metadata captured by one ``@argument(...)`` application."""
+
     def __init__(self, args, kwargs):
         self.args, self.kwargs = args, kwargs
 
@@ -47,6 +120,8 @@ class _ArgumentSpec(_Spec):
 
 
 class _HelpSpec(_Spec):
+    """Metadata captured by one ``@help(...)`` application."""
+
     def __init__(self, option_strings, help_text):
         self.option_strings = option_strings
         self.help_text = help_text
@@ -59,6 +134,8 @@ class _HelpSpec(_Spec):
 
 
 class _VersionSpec(_Spec):
+    """Metadata captured by one ``@version(...)`` application."""
+
     def __init__(self, option_strings, version, help_text):
         self.option_strings = option_strings
         self.version = version
@@ -73,16 +150,36 @@ class _VersionSpec(_Spec):
 
 
 class _ArgGroupSpec:
+    """Metadata captured by one ``@arg_group(...)`` / ``@arg_group.begin(...)``.
+
+    Carries three fields with distinct purposes:
+
+    - ``id``: lookup key. ``id=`` if given, else ``name``. A later tag
+      can join by id (``@arg_group('log')``) or by name
+      (``@arg_group('Logging options')``) — :func:`_walk` resolves
+      either.
+    - ``name``: display name for lookups and error messages.
+    - ``title``: the actual heading rendered in ``--help``. Overrides
+      ``name`` in the display.
+    """
+
     def __init__(self, name, *, id=None, title=None, description=None):
         if name is None:
             raise ValueError('arg_group requires a name')
         self.name = name
         self.id = id if id is not None else name
-        self.title = title            # None → falls back to name at creation
+        self.title = title
         self.description = description
 
 
 class _MutexGroupSpec:
+    """Metadata captured by one ``@mutex_group(...)`` / ``@mutex_group.begin(...)``.
+
+    Mutex groups are silent in help, so there is no ``title``. ``name``
+    is used only in error messages; ``None`` gives argparse-standard
+    wording with no group suffix.
+    """
+
     def __init__(self, name=None, *, id=None, required=False):
         if name is None and id is None:
             raise ValueError('mutex_group requires name or id')
@@ -93,6 +190,29 @@ class _MutexGroupSpec:
 
 # ---------------------------------------------------------------- descriptor
 class _ActionMethod:
+    """Descriptor wrapping one method plus its decorator metadata.
+
+    A decorated method becomes a descriptor, not a plain function.
+    This serves two purposes:
+
+    1. **Stacking.** ``@argument('-v') @argument('-q') def _verbosity``
+       — each decorator appends to ``specs`` rather than replacing the
+       method. One method, two actions, one bound handler.
+
+    2. **Registration-time metadata.** The walker reads ``specs``,
+       ``tagged_group``, ``begin_group``, ``end_group``,
+       ``tagged_mutex``, ``begin_mutex``, ``end_mutex`` to decide
+       how to register each action. All metadata is on the descriptor,
+       not the function — the user's method signature stays clean
+       ``def handler(self, ev)``.
+
+    ``__set_name__`` fires once per class body (Python calls it for
+    every descriptor assigned in the namespace), storing ``owner``
+    (the class) and ``name`` (the attribute name). Both are used by
+    :func:`_collect_action_methods` for MRO walking and by error
+    messages.
+    """
+
     def __init__(self, func, specs=None):
         self.func = func
         self.specs: list[_Spec] = specs or []
@@ -114,28 +234,133 @@ class _ActionMethod:
 
 
 def _make_decorator(spec_cls, *args, **kwargs):
+    """Factory for the ``@argument``-family decorators.
+
+    Calls ``spec_cls(*args, **kwargs)`` once to capture the metadata,
+    then returns a decorator that either appends the spec to an
+    existing :class:`_ActionMethod` (stacking) or creates a new one
+    around a bare function.
+    """
     spec = spec_cls(*args, **kwargs)
     def deco(target):
         if isinstance(target, _ActionMethod):
-            target.specs.insert(0, spec)   # stacked: top of source renders first
+            target.specs.insert(0, spec)
             return target
         return _ActionMethod(target, [spec])
     return deco
 
 
 def argument(*args, **kwargs):
+    """Declare an action on a handler method.
+
+    The primary decorator. ``args`` and ``kwargs`` are exactly what
+    :meth:`~saxargparse.Parser.add_argument` accepts, plus the
+    ``flag=True`` sugar (mutually exclusive with ``nargs=``).
+
+    The decorated method becomes the handler for the action. It
+    receives one event — :class:`~saxargparse.OptionEvent` for options,
+    :class:`~saxargparse.PositionalEvent` for positionals — and does
+    whatever the CLI needs:
+
+    ```python
+    class CLI(SAXParser):
+        @argument('files', nargs='+', metavar='FILE')
+        def _files(self, ev):
+            self.files = ev.values
+
+        @argument('-v', '--verbose', flag=True)
+        def _verbose(self, ev):
+            self.verbose = getattr(self, 'verbose', 0) + 1
+    ```
+
+    **Stacking.** Multiple ``@argument`` on one method share the body.
+    Each spec becomes a separate :class:`~saxargparse.Action`; both
+    dispatch to the same bound method. ``ev.option_string`` disambiguates:
+
+    ```python
+    @argument('-v', '--verbose', flag=True, help='verbose')
+    @argument('-q', '--quiet', flag=True, help='quiet')
+    def _verbosity(self, ev):
+        self.mode = ev.option_string.lstrip('-')
+    ```
+
+    Stacked decorators register in top-of-source order — the outermost
+    decorator renders first in ``--help``. That matches how a reader
+    scans the source.
+
+    **Multi-handler.** Two methods can share one option string when
+    their ``nargs`` bounds differ:
+
+    ```python
+    @argument('--color', flag=True)
+    def _color_auto(self, ev):
+        self.color = 'auto'
+
+    @argument('--color', metavar='WHEN')
+    def _color_set(self, ev):
+        self.color = ev.values
+    ```
+
+    Dispatch picks the longest match; ties go to first-declared.
+    Same-``nargs`` handlers for one option string raise
+    :class:`~saxargparse.ArgumentError` at compile time.
+    """
     return _make_decorator(_ArgumentSpec, args, kwargs)
 
 
 def help(*option_strings, help_text=None):
+    """Declare a help action on a handler method.
+
+    The method body, if present, fires on
+    :class:`~saxargparse.HelpRequestedEvent` before
+    :meth:`SAXParser.on_help <saxargparse.SAXParser.on_help>`'s default
+    (print help, exit 0). Omit the body — or don't use the decorator at
+    all — to accept the default.
+
+    ```python
+    @help('-?', help_text='show custom help')
+    def _custom_help(self, ev):
+        print('my custom help')
+        raise SystemExit(0)
+    ```
+
+    If no ``@help`` is declared and ``AUTO_HELP`` is ``True`` (default),
+    ``-h/--help`` is auto-registered.
+
+    ``@help`` cannot appear inside ``@arg_group`` or ``@mutex_group`` —
+    help is a top-level option, not a member of a section.
+    """
     return _make_decorator(_HelpSpec, option_strings, help_text)
 
 
 def version(*option_strings, version=None, help_text=None):
+    """Declare a version action on a handler method.
+
+    ``version=`` overrides the handler's ``VERSION`` class attribute
+    for this specific action. If neither is set, the version is ``None``
+    and the default handler prints an empty line — set one of them.
+
+    ```python
+    @version('--version', version='1.0.0')
+    def _version(self, ev):
+        print(f'mycli version {ev.version}')
+        raise SystemExit(0)
+    ```
+
+    If ``VERSION`` is set and no ``@version`` is declared, ``--version``
+    is auto-added.
+    """
     return _make_decorator(_VersionSpec, option_strings, version, help_text)
 
 
+# --------------------------------------------------------------- arg_group
 def _apply_arg_group_tag(target, spec):
+    """Attach ``spec`` as the tagged group of ``target``.
+
+    Called by :meth:`_ArgGroupNamespace.__call__`. Rejects double
+    tagging and any coexistence with bracket-mode decorators on the
+    same method.
+    """
     if isinstance(target, _ActionMethod):
         if target.tagged_group is not None:
             raise ValueError(
@@ -152,24 +377,75 @@ def _apply_arg_group_tag(target, spec):
 
 
 class _ArgGroupNamespace:
-    """Namespace for @arg_group decorators.
+    """Namespace object for ``@arg_group`` decorators.
 
-    Three entry points:
+    ``arg_group`` is a singleton of this class. It has three entry
+    points, corresponding to the three ways to declare an argument
+    group:
 
-        @arg_group(name, ...)         — tag the decorated action into a group
-        @arg_group.begin(name, ...)   — open a bracket; subsequent actions join
-        @arg_group.end()              — close the current bracket
+    **1. Tagging** — ``@arg_group(name, ...)`` on each member:
+
+        @arg_group('Logging', description='how noisy')
+        @argument('-v', '--verbose', flag=True)
+        def _verbose(self, ev): ...
+
+        @arg_group('Logging')
+        @argument('-q', '--quiet', flag=True)
+        def _quiet(self, ev): ...
+
+    The name is a lookup key — resolved by ``id`` first, then by
+    ``name``. If nothing matches, a new group is created with
+    ``id = id or name`` and ``name = name``. Subsequent tags with the
+    same name or id join the existing group.
+
+    **2. Bracketing** — ``@arg_group.begin(name, ...)`` /
+    ``@arg_group.end()``:
+
+        @arg_group.begin('Output', description='where to write')
+        @argument('-o', '--output', metavar='FILE')
+        def _output(self, ev): ...
+
+        @argument('--stdout', flag=True)
+        def _stdout(self, ev): ...
+
+        @arg_group.end()
+        @argument('--dry-run', flag=True)
+        def _dry_run(self, ev): ...
+
+    The bracket opens on ``begin`` and closes on ``end`` — that
+    method is still inside the group. Any methods between them join
+    without per-member tags. Class boundaries auto-close brackets,
+    so a base class's open bracket doesn't leak into a subclass.
+
+    **3. Mixed.** A tagged group and a bracketed group coexist as
+    long as they're different groups. Tag-into-begin is allowed
+    (the inheritance case); begin-into-tag is rejected.
+
+    **Conflicts.** Same ``id`` with different ``name``, ``title``, or
+    ``description`` raise at compile time. Same ``id`` where one use
+    is tag and the other is begin raise. Same-body duplicates
+    (``@arg_group`` twice on one method) raise at decoration time.
     """
 
     __name__ = 'arg_group'
 
     def __call__(self, name, *, id=None, title=None, description=None):
+        """Tag the decorated method into a named argument group.
+
+        See the class docstring for the full mechanism.
+        """
         spec = _ArgGroupSpec(name, id=id, title=title, description=description)
         def deco(target):
             return _apply_arg_group_tag(target, spec)
         return deco
 
     def begin(self, name, *, id=None, title=None, description=None):
+        """Open a bracket; subsequent methods join the group.
+
+        The decorated method is the **first member** of the group. Use
+        :meth:`end` on the last member to close the bracket explicitly,
+        or let the class boundary close it.
+        """
         spec = _ArgGroupSpec(name, id=id, title=title, description=description)
         def deco(target):
             if not isinstance(target, _ActionMethod):
@@ -189,6 +465,12 @@ class _ArgGroupNamespace:
         return deco
 
     def end(self):
+        """Close the current bracket.
+
+        Placed on the **last member** of the group — that method is
+        still inside the group. ``end()`` on a method with no open
+        bracket raises :class:`ValueError` at decoration time.
+        """
         def deco(target):
             if not isinstance(target, _ActionMethod):
                 raise TypeError(
@@ -207,22 +489,46 @@ class _ArgGroupNamespace:
         return deco
 
 
+#: Singleton for ``@arg_group`` decorators. See :class:`_ArgGroupNamespace`.
 arg_group = _ArgGroupNamespace()
 
 
+# ------------------------------------------------------------- mutex_group
 class _MutexGroupNamespace:
-    """Namespace for @mutex_group decorators.
+    """Namespace object for ``@mutex_group`` decorators.
 
-    Three entry points:
+    ``mutex_group`` is a singleton of this class. Structurally
+    identical to :class:`_ArgGroupNamespace` but with different
+    semantics — mutex groups don't render as help sections; they
+    enforce at-most-one-member-fires (or exactly-one when ``required``).
 
-        @mutex_group(name, ...)         — tag the decorated action into a group
-        @mutex_group.begin(name, ...)   — open a bracket; subsequent actions join
-        @mutex_group.end()              — close the current bracket
+    **Three modes**, same as ``@arg_group``:
+
+    1. **Tagging** — ``@mutex_group(name, required=True)`` on each
+       member. The name appears in error messages
+       (``not allowed with argument --fast (mutually exclusive group: 'mode')``).
+       Id-only form (``@mutex_group(id='mode', required=True)``) gives
+       argparse-standard wording without the suffix.
+
+    2. **Bracketing** — ``@mutex_group.begin('name')`` /
+       ``@mutex_group.end()``. One ``required=`` declaration for the
+       whole bracket.
+
+    3. **Mixed.** Tag-into-begin allowed (inheritance case);
+       begin-into-tag rejected.
+
+    **Nesting rules.** A mutex group may live inside an arg group, but
+    not inside another mutex group, and cannot span multiple arg
+    groups.
     """
 
     __name__ = 'mutex_group'
 
     def __call__(self, name=None, *, id=None, required=False):
+        """Tag the decorated method into a mutually exclusive group.
+
+        See the class docstring for the full mechanism.
+        """
         spec = _MutexGroupSpec(name, id=id, required=required)
         def deco(target):
             if isinstance(target, _ActionMethod):
@@ -243,6 +549,11 @@ class _MutexGroupNamespace:
         return deco
 
     def begin(self, name=None, *, id=None, required=False):
+        """Open a mutex bracket; subsequent methods join the group.
+
+        The decorated method is the **first member**. Use :meth:`end`
+        on the last member, or let the class boundary close it.
+        """
         spec = _MutexGroupSpec(name, id=id, required=required)
         def deco(target):
             if not isinstance(target, _ActionMethod):
@@ -263,6 +574,12 @@ class _MutexGroupNamespace:
         return deco
 
     def end(self):
+        """Close the current mutex bracket.
+
+        Placed on the **last member** of the group. ``end()`` on a
+        method with no open bracket raises :class:`ValueError` at
+        decoration time.
+        """
         def deco(target):
             if not isinstance(target, _ActionMethod):
                 raise TypeError(
@@ -281,12 +598,26 @@ class _MutexGroupNamespace:
         return deco
 
 
+#: Singleton for ``@mutex_group`` decorators. See :class:`_MutexGroupNamespace`.
 mutex_group = _MutexGroupNamespace()
 
 
+# ------------------------------------------------------------- collection
 def _collect_action_methods(cls):
-    """Walk MRO most-derived-first; a subclass method shadows a base method
-    of the same name. Returns base-first order for rendering."""
+    """Return the class's decorated methods, base-first, deduped by name.
+
+    Walks ``cls.__mro__`` most-derived-first, collecting each class's
+    surviving :class:`_ActionMethod` instances by attribute name. A
+    subclass method shadows a base method of the same name — the base
+    version is dropped from the result. Then the collected classes are
+    reversed, giving base-first order for rendering.
+
+    The result:
+    - Contains exactly one entry per decorated method name.
+    - Has base-class methods before subclass methods (so ``--help``
+      shows them in that order).
+    - Preserves declaration order within each class (via ``vars()``).
+    """
     seen_names: set[str] = set()
     per_class: list[list[_ActionMethod]] = []
     for base in cls.__mro__:
@@ -303,26 +634,131 @@ def _collect_action_methods(cls):
     return out
 
 
+# --------------------------------------------------------------- the parser
 class SAXParser:
+    """Declarative command-line parser — subclass it, decorate methods, call parse().
+
+    The class **is** the CLI. Each ``@argument`` on a method declares
+    one action; the method body handles that action's events. On first
+    ``parse()``, the class compiles to a :class:`~saxargparse.Parser`
+    via :func:`_walk` and dispatches every event to the appropriate
+    hook or method body.
+
+    ```python
+    class Greet(SAXParser):
+        PROG = 'greet'
+
+        @argument('name', help='who to greet')
+        def _name(self, ev):
+            self.name = ev.values
+
+    g = Greet()
+    g.parse(['world'])
+    print(g.name)     # 'world'
+    ```
+
+    **State.** ``self`` is where parsed values live. ``self.name = ev.values``
+    is the equivalent of ``namespace.name = ev.values`` — no dict, no
+    ``vars()``, no ``getattr(args, ...)``. Class-level defaults
+    (``verbose: bool = False``) provide defaults that survive when the
+    option doesn't fire.
+
+    **The ``sink`` pattern.** By default ``self.sink is self`` —
+    attribute writes land on the handler. Pass ``sink=obj`` (or a
+    parent handler, in subparsers) to route writes elsewhere. Subcommands
+    inherit ``parent.sink`` so a flat dataclass accumulates state from
+    the whole command tree.
+
+    **Compilation is lazy.** ``Greet()`` is cheap. The first ``parse()``
+    builds the underlying :class:`Parser`; subsequent calls reuse it.
+    This means decoration errors (bad nargs, group conflicts) surface
+    on first parse, not at class definition.
+
+    **The dispatch model.** ``parse()`` iterates events, and each goes
+    to exactly one destination:
+
+    - ``StartEvent`` / ``EndEvent`` → ``on_start`` / ``on_end``
+    - ``DefaultEvent`` → ``on_default`` (not the action method)
+    - ``HelpRequestedEvent`` → ``@help`` body or ``on_help``
+    - ``VersionRequestedEvent`` → ``@version`` body or ``on_version``
+    - ``SubparserStartEvent`` / ``SubparserEndEvent`` → ``on_subparser_start`` /
+      ``on_subparser_end`` (plus a push/pop on ``_stack``)
+    - ``ErrorEvent`` subclasses → the specific ``on_*`` hook, falling
+      through to ``on_error``
+    - ``WarningEvent`` → ``on_warning``
+    - ``UnknownOptionEvent`` / ``UnknownPositionalEvent`` → their
+      specific hooks (non-fatal by default)
+    - ``OptionEvent`` / ``PositionalEvent`` → the bound ``@argument``
+      method
+    """
+
+    #: Program name in usage and error messages. ``None``
+    #: auto-detects from ``sys.argv[0]``.
     PROG: str | None = None
+
+    #: Text between the usage line and the argument sections. Supports
+    #: ``%(prog)s`` interpolation.
     DESCRIPTION: str | None = None
+
+    #: Text at the bottom of ``--help``.
     EPILOG: str | None = None
+
+    #: Version string for auto-added ``--version``. When set, the
+    #: version action is registered even without an explicit
+    #: ``@version``.
     VERSION: str | None = None
+
+    #: Override for the auto-generated usage line.
     USAGE: str | None = None
+
+    #: Help formatter class. ``None`` uses the argparse-style
+    #: :class:`~saxargparse._formatter.HelpFormatter`.
     FORMATTER: type[HelpFormatter] | None = None
+
+    #: Enable ANSI colors in ``--help`` when the stream supports it.
     COLOR: bool = True
+
+    #: Auto-add ``-h/--help`` if no ``@help`` is declared.
     AUTO_HELP: bool = True
+
+    #: Scan argv for ``--help`` / ``--version`` before any other
+    #: error. See :meth:`~saxargparse.Parser.iter_events`'s
+    #: ``eager_help`` for the full mechanism.
     EAGER_HELP: bool = True
 
-    # subparser config
+    #: Attribute written with the chosen subcommand's canonical name.
+    #: ``SUPPRESS`` (default) means "don't record". See
+    #: :class:`~saxargparse.SubParsersAction` and
+    #: :class:`~saxargparse.SubparserStartEvent`.
     SUBPARSERS_DEST: str = SUPPRESS
+
+    #: When ``True``, at least one subcommand must fire.
     SUBPARSERS_REQUIRED: bool = False
+
+    #: Section heading for the subcommand group in ``--help``.
     SUBPARSERS_TITLE: str | None = None
+
+    #: Text under the subcommand section heading.
     SUBPARSERS_DESCRIPTION: str | None = None
+
+    #: Replacement for the auto-generated ``{cmd1,cmd2,...}`` metavar
+    #: in the usage line.
     SUBPARSERS_METAVAR: str | None = None
+
+    #: Help text on the subparser group line itself.
     SUBPARSERS_HELP: str | None = None
 
     def __init__(self, sink=None, parent=None):
+        """Construct a handler instance.
+
+        Args:
+            sink: Where ``self.sink.<dest>`` attribute writes go.
+                ``None`` defaults to ``self`` (or ``parent.sink`` for
+                subhandlers).
+            parent: The parent handler for a subcommand, or ``None``
+                for a top-level CLI. Children reach parent state via
+                ``self.parent.<attr>``.
+        """
         self.parent = parent
         if sink is not None:
             self.sink = sink
@@ -332,77 +768,212 @@ class SAXParser:
             self.sink = self
         self._parser: Parser | None = None
         self._action_methods: dict[Action, object] = {}
-        self._subhandlers: dict[str, SAXParser] = {}
-        self._stack: list[SAXParser] = [self]
+        self._subhandlers: dict[str, 'SAXParser'] = {}
+        self._stack: list['SAXParser'] = [self]
 
     # ---- lifecycle hooks --------------------------------------------------
-    def on_start(self, ev: StartEvent) -> None: ...
-    def on_end(self, ev: EndEvent) -> None: ...
+    def on_start(self, ev: StartEvent) -> None:
+        """Called once before any action event.
+
+        Default: no-op. Override to initialize per-parse state that
+        hooks and method bodies expect to exist — counters, error
+        accumulators, timing markers.
+        """
+        ...
+
+    def on_end(self, ev: EndEvent) -> None:
+        """Called once after all events, including required checks.
+
+        For subparsers, fires **LIFO**: the child's ``on_end`` fires
+        before the parent's. This lets a child finalize its own work
+        while the parent's state is still live (via ``self.parent``).
+
+        Default: no-op. ``ev.extras`` carries unrecognized tokens —
+        override to warn, raise, or ignore them.
+        """
+        ...
 
     def on_help(self, ev: HelpRequestedEvent) -> None:
+        """Called on ``-h`` / ``--help``.
+
+        Default: writes ``parser.format_help()`` to stdout, then
+        raises ``SystemExit(0)``. Override to suppress, redirect, or
+        serve help over RPC (return normally instead of raising to
+        continue parsing — useful when help is a query, not an exit).
+        """
         sys.stdout.write(self._parser.format_help())
         raise SystemExit(0)
 
     def on_version(self, ev: VersionRequestedEvent) -> None:
+        """Called on ``--version``.
+
+        Default: writes ``ev.version`` to stdout, raises
+        ``SystemExit(0)``. Same override guidance as :meth:`on_help`.
+        """
         sys.stdout.write((ev.version or '') + '\n')
         raise SystemExit(0)
 
     def on_default(self, ev: DefaultEvent) -> None:
-        # Defaults do NOT dispatch to action methods; override here to see them.
+        """Called for each action's default when the action didn't fire.
+
+        Default: no-op. **Defaults do not dispatch to ``@argument``
+        method bodies** — this is the hook for them. The distinction
+        matters for actions with side effects: a ``--verbose`` handler
+        that does ``self.verbose += 1`` only runs when ``-v`` actually
+        appeared on argv, not on the default. Override to see every
+        default:
+
+        ```python
+        def on_default(self, ev):
+            print(f'default: {ev.action.dest} = {ev.value!r}')
+        ```
+        """
         pass
 
-    def on_subparser_start(self, ev: SubparserStartEvent) -> None: ...
-    def on_subparser_end(self, ev: SubparserEndEvent) -> None: ...
+    # ---- subparser hooks --------------------------------------------------
+    def on_subparser_start(self, ev: SubparserStartEvent) -> None:
+        """Called on the parent before the child's :class:`StartEvent`.
+
+        Fires after the parent has written ``canonical_name`` to
+        ``SUBPARSERS_DEST`` and before the child handler is pushed
+        onto the dispatch stack. Default: no-op. Override to
+        cross-initialize the child (set attributes the child will read
+        in its own ``on_start``) or to log dispatch decisions.
+        """
+        ...
+
+    def on_subparser_end(self, ev: SubparserEndEvent) -> None:
+        """Called on the parent after the child's :class:`EndEvent`.
+
+        Fires after the child handler is popped off the stack. The
+        child's ``on_end`` has already fired by this point.
+        ``ev.extras`` carries the child's unrecognized tokens (also
+        merged into the parent's :class:`EndEvent`). Default: no-op.
+        """
+        ...
 
     # ---- error hooks ------------------------------------------------------
-    # Base hook — the fallback for every ErrorEvent subclass. Raises by
-    # default, matching argparse.
     def on_error(self, ev: ErrorEvent) -> None:
+        """The fallback hook for every :class:`ErrorEvent` subclass.
+
+        Default: raises :class:`~saxargparse.ArgumentError`, matching
+        argparse's ``sys.exit(2)`` behavior (except we raise instead
+        of exiting — wrap in ``try/except ArgumentError`` for strict
+        argparse parity).
+
+        Override to continue past errors — return normally and the
+        parser keeps processing subsequent argv:
+
+        ```python
+        def on_error(self, ev):
+            self.errors = getattr(self, 'errors', []) + [ev.message]
+            # returning normally → parse continues
+        ```
+
+        The specific ``on_*`` hooks below all delegate here by
+        default. Override one to handle only that kind.
+        """
         raise ArgumentError(ev.action, ev.message)
 
-    # Per-subclass hooks. All default to on_error; override one to handle
-    # only that kind without touching the rest.
     def on_ambiguous_option(self, ev: AmbiguousOptionEvent) -> None:
+        """An abbreviated option matched multiple full options. Default: ``on_error``."""
         self.on_error(ev)
 
     def on_wrong_arg_count(self, ev: WrongArgCountEvent) -> None:
+        """An option received the wrong number of arguments. Default: ``on_error``."""
         self.on_error(ev)
 
     def on_invalid_value(self, ev: InvalidValueEvent) -> None:
+        """``type=`` conversion or ``choices=`` validation failed. Default: ``on_error``.
+
+        Common override target for a warn-and-continue policy:
+        ``on_invalid_value`` that appends to a list and returns lets
+        the parse finish so all bad values are reported at once.
+        """
         self.on_error(ev)
 
     def on_duplicate(self, ev: DuplicateEvent) -> None:
+        """A ``single=True`` action fired twice. Default: ``on_error``."""
         self.on_error(ev)
 
     def on_no_match(self, ev: NoMatchEvent) -> None:
+        """Multi-handler dispatch failed (no candidate matched). Default: ``on_error``."""
         self.on_error(ev)
 
     def on_at_file_error(self, ev: AtFileErrorEvent) -> None:
+        """An ``@file`` include couldn't be read. Default: ``on_error``."""
         self.on_error(ev)
 
     def on_subparser_unknown(self, ev: SubparserUnknownEvent) -> None:
-        self.on_error(ev)
-
-    def on_required_missing(self, ev: RequiredMissingEvent) -> None:
+        """An unknown or missing subcommand. Default: ``on_error``."""
         self.on_error(ev)
 
     def on_mutex_violation(self, ev: MutexViolationEvent) -> None:
+        """A mutex group member fired after another member already fired.
+
+        Default: ``on_error`` (raises). The offending action's normal
+        event was **replaced** by this event — its handler never ran.
+        To implement "last wins", dispatch ``ev.offender_event``:
+
+        ```python
+        def on_mutex_violation(self, ev):
+            print(f'warning: {ev.message}; using last')
+            self._dispatch(ev.offender_event)
+        ```
+        """
         self.on_error(ev)
 
+    def on_required_missing(self, ev: RequiredMissingEvent) -> None:
+        """One or more required actions (or a required mutex) didn't fire.
+
+        Catches both :class:`RequiredMissingEvent` and
+        :class:`MutexRequiredEvent` — narrow with ``isinstance`` for
+        distinct handling. Default: ``on_error`` (raises).
+        """
+        self.on_error(ev)
+
+    # ---- warning and unknown-token hooks ---------------------------------
     def on_warning(self, ev: WarningEvent) -> None:
+        """A ``deprecated=True`` action fired for the first time.
+
+        Default: writes to stderr, continues parsing. Override to log,
+        silence, or escalate. One event per ``(action, option_string)``
+        pair — repeat uses of the same spelling don't re-warn.
+        """
         sys.stderr.write(f'{self._parser.prog}: warning: {ev.message}\n')
 
-    # ---- unknown-token hooks --------------------------------------------
-    # These fire for tokens that go into `extras`. Non-fatal by default;
-    # raise here if you want strictness.
     def on_unknown_option(self, ev: UnknownOptionEvent) -> None:
+        """An unrecognized option-like token. Default: silent.
+
+        The token still goes into ``EndEvent.extras``. Override to
+        raise :class:`~saxargparse.ArgumentError` for strictness, or
+        to filter specific prefixes (e.g. ``--plugin-*``):
+
+        ```python
+        def on_unknown_option(self, ev):
+            if not ev.option_string.startswith('--plugin-'):
+                raise ArgumentError(None,
+                    f'unrecognized option: {ev.option_string}')
+        ```
+        """
         pass
 
     def on_unknown_positional(self, ev: UnknownPositionalEvent) -> None:
+        """A stray positional beyond declared positionals. Default: silent.
+
+        Same ``extras`` semantics as :meth:`on_unknown_option`.
+        """
         pass
 
     # ---- dispatch ---------------------------------------------------------
     def _dispatch(self, ev) -> None:
+        """Route one event to its hook or method body.
+
+        Called once per event from :meth:`parse`. ``top`` is the
+        currently-active handler on the stack — the parent for events
+        before any subparser fires, then the child, then back to the
+        parent when the child finishes.
+        """
         top = self._stack[-1]
 
         if isinstance(ev, UnknownOptionEvent):
@@ -461,6 +1032,11 @@ class SAXParser:
 
     # ---- convenience ------------------------------------------------------
     def _compile(self, *, prog=None) -> Parser:
+        """Build and cache the underlying :class:`Parser`.
+
+        Called lazily on first :meth:`parse`. Idempotent — subsequent
+        calls return the cached parser.
+        """
         if self._parser is not None:
             return self._parser
         parser = Parser(
@@ -478,12 +1054,49 @@ class SAXParser:
         return parser
 
     def parse(self, args=None):
+        """Parse ``args``, dispatch every event, return ``self.sink``.
+
+        Args:
+            args: Argument list. Defaults to ``sys.argv[1:]``.
+
+        Returns:
+            ``self.sink`` — the object accumulating parsed values.
+            For the default sink (``sink is self``), this is the
+            handler itself.
+
+        Raises:
+            ArgumentError: Propagated from any unhandled error hook
+                (default behavior).
+            SystemExit: From ``--help`` / ``--version`` (0), or from
+                a user hook that chooses to exit.
+        """
         self._stack = [self]
         for ev in self._compile().iter_events(args):
             self._dispatch(ev)
         return self.sink
 
     def main(self, argv=None) -> int:
+        """Parse and return an exit code — convenient for ``__main__``.
+
+        Wraps :meth:`parse` in a try/except for ``SystemExit``,
+        returning the code as an integer. Runs
+        ``sink.__post_init__()`` at the end if the sink defines one.
+
+        Use this in ``if __name__ == '__main__':`` blocks:
+
+        ```python
+        if __name__ == '__main__':
+            raise SystemExit(CLI().main())
+        ```
+
+        Args:
+            argv: Argument list. Defaults to ``sys.argv[1:]``.
+
+        Returns:
+            An integer exit code. ``0`` for success, the ``SystemExit``
+            code for explicit exits (help, version, user hooks), ``1``
+            for a string-only ``SystemExit`` message.
+        """
         try:
             self.parse(argv)
         except SystemExit as e:
@@ -498,18 +1111,43 @@ class SAXParser:
         return 0
 
     def format_help(self) -> str:
-        """The `--help` text for this CLI, as a string."""
+        """Return the ``--help`` text as a string.
+
+        Compiles on first call. Same output as
+        ``self._compile().format_help()``.
+        """
         return self._compile().format_help()
 
     def format_usage(self) -> str:
-        """The `usage:` line, as a string."""
+        """Return the ``usage:`` line as a string.
+
+        Compiles on first call. Same output as
+        ``self._compile().format_usage()``.
+        """
         return self._compile().format_usage()
 
 
 _SENTINEL = object()
 
 
-def _subparser_name(attr_name: str, cls: type) -> str | None:
+def _subparser_name(attr_name, cls):
+    """Resolve a subparser class's subcommand name.
+
+    Priority:
+
+    1. ``cls.name`` — the class's own or inherited ``name`` attribute.
+       If it's a string, use it. If it's ``None``, opt out (return
+       ``None`` — the class won't register as a subcommand). Any other
+       type raises :class:`TypeError`.
+    2. Fallback: the attribute name as assigned in the enclosing
+       class body. For ``inner = InnerParser``, that's ``'inner'``.
+       For ``class Start(SAXParser):``, that's ``'Start'`` — the
+       literal class name, no case transformation. Set ``name`` on
+       the class for lowercase/kebab/snake.
+
+    A subclass can override a base subparser by using the same
+    ``name``; the walker's dict-keyed accumulation handles the rest.
+    """
     name = getattr(cls, 'name', _SENTINEL)
     if name is _SENTINEL:
         return attr_name
@@ -522,9 +1160,22 @@ def _subparser_name(attr_name: str, cls: type) -> str | None:
     return name
 
 
-def _collect_subparsers(cls: type) -> dict[str, type]:
+def _collect_subparsers(cls):
+    """Return ``{name: SAXParser-subclass}`` for every nested subparser.
+
+    Walks ``reversed(cls.__mro__)`` (base first) so a subclass's
+    redefinition of the same name overrides the base's. Detects
+    subparsers by ``isinstance(v, type) and issubclass(v, SAXParser)
+    and v is not SAXParser`` — no decorator, no explicit marker. The
+    opt-out is ``name = None`` on the class.
+
+    Two classes with the same resolved name in one class body raise
+    :class:`ValueError`. The same class object registered under two
+    different attribute names (both resolving to distinct names) also
+    raises, suggesting ``aliases=`` instead.
+    """
     subparsers: dict[str, type] = {}
-    origin: dict[str, type] = {}       # name -> declaring base class
+    origin: dict[str, type] = {}
 
     for base in reversed(cls.__mro__):
         for attr_name, value in vars(base).items():
@@ -548,7 +1199,6 @@ def _collect_subparsers(cls: type) -> dict[str, type]:
             subparsers[name] = value
             origin[name] = base
 
-    # Same class under two names → user probably meant aliases=
     by_class: dict[type, list[str]] = {}
     for name, sub_cls in subparsers.items():
         by_class.setdefault(sub_cls, []).append(name)
@@ -563,6 +1213,51 @@ def _collect_subparsers(cls: type) -> dict[str, type]:
 
 
 def _walk(handler: SAXParser, parser: Parser) -> None:
+    """Register the handler's actions, groups, and subparsers on ``parser``.
+
+    The compile step. Runs once, from :meth:`SAXParser._compile`, on
+    first ``parse()``. Three logical passes over the class's decorated
+    methods:
+
+    **Pass 0 — auto-help / auto-version.** If the class doesn't
+    declare ``@help`` (or ``@version`` when ``VERSION`` is set), adds
+    the standard actions first so they render at the top of ``--help``.
+    Runs before any user actions to match argparse's ordering.
+
+    **Pass 1 — group resolution.** Walks the methods in MRO order,
+    resolving ``@arg_group`` / ``@mutex_group`` decorators to concrete
+    group definitions. Handles three coordination problems:
+
+    - **Bracket state** (``begin`` / ``end``) must be tracked across
+      consecutive methods, and closed at class boundaries so a base
+      class's open bracket doesn't leak.
+    - **Tagging vs bracketing**: a group created by tagging can't be
+      reopened by ``begin``, but a group created by ``begin`` can be
+      extended by later tagging (the inheritance case).
+    - **Conflict detection**: duplicate names in one class body,
+      conflicting descriptions, mutex spanning arg groups.
+
+    The result is ``membership[id(method)] -> group id`` for each
+    method, plus ``defs`` (all discovered group definitions) for
+    Pass 2.
+
+    **Pass 2 — group creation.** Registers every discovered arg and
+    mutex group on the parser via ``add_arg_group`` / ``add_mutex_group``,
+    in first-appearance order. Groups not yet populated — that's
+    Pass 3.
+
+    **Pass 3 — action registration.** For each method, calls
+    ``spec.build(parser, group=gid, mutex=mgid)`` once per spec
+    (multiple specs = stacked decorators), then maps the resulting
+    :class:`Action` back to the method for dispatch. Every action
+    ends up in ``handler._action_methods``.
+
+    **Subparser registration.** Before Pass 1, if the class contains
+    any ``SAXParser`` subclasses (detected by :func:`_collect_subparsers`),
+    builds a child parser for each, recursively invokes ``_walk`` on
+    the child, and registers the pair on the parent's
+    ``SubParsersAction``.
+    """
     handler._parser = parser
     methods = _collect_action_methods(type(handler))
 
@@ -581,7 +1276,7 @@ def _walk(handler: SAXParser, parser: Parser) -> None:
         parser.add_action(VersionAction(['--version'],
                                         version=handler.VERSION))
 
-    # ---- Subparsers (after auto-help so usage line ordering matches argparse)
+    # ---- Subparsers (after auto-help, before groups so usage order is right)
     subparsers = _collect_subparsers(type(handler))
     if subparsers:
         sa_action = parser.add_subparsers(
@@ -631,6 +1326,7 @@ def _walk(handler: SAXParser, parser: Parser) -> None:
     mutex_membership: dict[int, str | None] = {}
 
     def resolve_arg(spec, mode):
+        """Resolve an arg-group spec to a concrete id, applying conflict checks."""
         if spec.id in arg_defs:
             existing = arg_defs[spec.id]
         elif spec.name in arg_name_to_id:
@@ -664,6 +1360,7 @@ def _walk(handler: SAXParser, parser: Parser) -> None:
         return existing.id
 
     def resolve_mutex(spec, mode, arg_group_id):
+        """Resolve a mutex-group spec to a concrete id, applying conflict checks."""
         if spec.id in mutex_defs:
             existing = mutex_defs[spec.id]
         elif spec.name and spec.name in mutex_name_to_id:

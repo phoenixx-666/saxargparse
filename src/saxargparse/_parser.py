@@ -1,4 +1,30 @@
 # SPDX-License-Identifier: MIT
+"""The imperative engine — :class:`Parser` and its auxiliary classes.
+
+:class:`Parser` owns the parsing logic: it registers actions, matches
+``argv``, converts values, and yields events. It does not own a
+namespace — nothing is written unless a consumer
+(:meth:`~Parser.parse_into`, :meth:`~Parser.parse_args`, or a
+``SAXParser`` handler) asks for it.
+
+For most users, the declarative :class:`~saxargparse.SAXParser` is the
+right entry point. Reach for :class:`Parser` directly when:
+
+- You want to fold results into a dataclass (``parse_into``).
+- You want argparse-style ``Namespace`` output (``parse_args`` /
+  ``parse_known_args``).
+- You want to iterate raw events yourself (``iter_events``).
+- You're writing framework code that builds parsers programmatically.
+
+**Recognizer provenance.** The token classifier (``_parse_optional``,
+``_get_option_tuples``) and the value/nargs logic (from
+``_recognizer.py``) are adapted from CPython's ``argparse`` under
+PSF-2.0 — see ``NOTICE``. The event-driven architecture in
+``iter_events``, the ``SubParsersAction`` dispatch, ``parse_into`` /
+``parse_args`` / ``parse_known_args``, and the group machinery are
+original.
+"""
+
 from dataclasses import dataclass, field
 import re
 import sys
@@ -11,10 +37,11 @@ from ._action import Action, HelpAction, VersionAction, make_action
 from ._events import (
     StartEvent, OptionEvent, PositionalEvent, DefaultEvent,
     HelpRequestedEvent, VersionRequestedEvent,
+    SubparserStartEvent, SubparserEndEvent,
     ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
-    RequiredMissingEvent, MutexViolationEvent, MutexRequiredEvent,
-    SubparserStartEvent, SubparserEndEvent, SubparserUnknownEvent,
+    SubparserUnknownEvent, RequiredMissingEvent,
+    MutexViolationEvent, MutexRequiredEvent,
     WarningEvent,
     UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
 )
@@ -27,6 +54,38 @@ from ._recognizer import (
 
 @dataclass
 class ArgGroup:
+    """A named section in ``--help``.
+
+    Two built-in groups always exist on every parser —
+    ``'__positionals__'`` and ``'__options__'`` — with the section
+    titles ``'positional arguments'`` and ``'options'`` (matching
+    argparse). User-declared groups (via ``@arg_group`` or
+    ``add_arg_group``) render after them, in declaration order.
+
+    Group membership is set at :class:`Action` registration time and
+    cannot change afterward. An action belongs to exactly one
+    :class:`ArgGroup` — its ``_group`` attribute doesn't exist; the
+    group's ``actions`` list holds the membership.
+
+    **Silent when empty.** A group with no visible actions (all with
+    ``help=SUPPRESS``, or no actions at all) doesn't render its header.
+    The two built-ins follow this rule too, so a parser with no
+    positionals doesn't show a ``'positional arguments:'`` heading.
+
+    Attributes:
+        id: The lookup key in ``Parser._arg_groups``. Set to the
+            explicit ``id=`` if given, else to the slugified title,
+            else to a generated ``_group_N``. Never rendered.
+        name: The display name for error messages and internal
+            lookups. Same as ``title`` when no explicit override.
+        title: The section heading rendered as ``title:`` in
+            ``--help``. Overridable via ``title=`` on ``@arg_group``.
+        description: Text under the heading. ``None`` or empty string
+            renders no description line — the heading appears, the
+            text is skipped.
+        actions: Members, in declaration order. Mutated by
+            :meth:`Parser.add_action`; read by ``format_help``.
+    """
     id: str
     name: str
     title: str
@@ -36,6 +95,38 @@ class ArgGroup:
 
 @dataclass
 class MutexGroup:
+    """A mutually exclusive set of options.
+
+    At most one member may fire. A violation produces
+    :class:`MutexViolationEvent`, which replaces the offender's normal
+    :class:`OptionEvent` — the offending handler never runs.
+
+    **Silent in help.** Mutex groups do not render as a section in
+    ``--help``. They appear only in the usage line, as
+    ``[-a | -b]`` (optional) or ``(-a | -b)`` (required). This matches
+    argparse's behaviour and keeps the help body focused on
+    descriptions rather than constraints.
+
+    **Message formatting depends on ``name``.** A named group appends
+    ``(mutually exclusive group: 'name')`` to error messages. An
+    id-only group uses argparse's exact standard wording with no
+    suffix — so migrating code that relies on message matching keeps
+    working.
+
+    Attributes:
+        id: The lookup key in ``Parser._mutex_groups``. Never
+            rendered.
+        name: The display name for error messages, or ``None`` for
+            id-only groups. Set via the first positional argument
+            to ``@mutex_group`` or ``add_mutex_group(name=)``.
+        required: When ``True``, at least one member must fire.
+            Missing-mutex produces :class:`MutexRequiredEvent` after
+            all defaults, immediately before :class:`EndEvent`.
+        arg_group_id: The enclosing :class:`ArgGroup`, or ``None``
+            for top-level mutex groups. Members render under that
+            group's section heading.
+        actions: Members, in declaration order. Mutually exclusive.
+    """
     id: str
     name: str | None
     required: bool
@@ -44,13 +135,34 @@ class MutexGroup:
 
     @property
     def _group_actions(self) -> list['Action']:
+        """Alias for ``actions`` — needed by the copied ``HelpFormatter``."""
         return self.actions
 
 
 class SubParsersAction(Action):
-    """Positional action dispatching to a child Parser by name."""
+    """The action that dispatches to child parsers by name.
+
+    A ``SubParsersAction`` is a positional in the parent's action
+    table with ``nargs=PARSER``. When ``consume_positionals`` reaches
+    it, the next token is the subcommand name; everything after goes
+    to the matching child parser.
+
+    Users don't construct this directly — :meth:`Parser.add_subparsers`
+    creates it, and ``SAXParser``'s walker populates it via
+    :meth:`add_parser`. The class is public because
+    ``Parser._subparsers_action`` is inspectable and ``iter_events``
+    constructs :class:`SubparserStartEvent` / :class:`SubparserEndEvent`
+    around its dispatch.
+    """
 
     class _ChoicesPseudoAction(Action):
+        """A pseudo-action for help rendering — one row per subcommand.
+
+        Rendered by the formatter's ``_iter_indented_subactions`` path
+        (the ``_get_subactions`` hook) rather than as a normal action.
+        Never fires at parse time.
+        """
+
         def __init__(self, name, aliases, help):
             metavar = name
             if aliases:
@@ -64,6 +176,25 @@ class SubParsersAction(Action):
 
     def __init__(self, *, dest=SUPPRESS, required=False,
                  metavar=None, help=None):
+        """Construct an empty subparser action.
+
+        Use :meth:`Parser.add_subparsers` rather than calling this
+        directly. The constructor doesn't attach the action to a
+        parser or set up the ``arg_group`` routing.
+
+        Args:
+            dest: Attribute name for the chosen subcommand's
+                canonical name. ``SUPPRESS`` (default) means "don't
+                record which command ran". Set to e.g. ``'command'``
+                to write ``namespace.command`` on parse.
+            required: When ``True``, ``argv`` must include a
+                subcommand. Empty argv produces
+                :class:`SubparserUnknownEvent` → ``ArgumentError``.
+            metavar: Replacement for the ``{cmd1,cmd2}`` choices
+                listing in usage. Auto-generated from registered
+                subcommand names when ``None``.
+            help: Help text for the subparser group line itself.
+        """
         self._parsers: dict[str, 'Parser'] = {}
         self._canonical_of: dict[str, str] = {}
         self._canonical_names: list[str] = []
@@ -80,6 +211,31 @@ class SubParsersAction(Action):
 
     def add_parser(self, name, child_parser, *, aliases=(),
                    help=None, deprecated=False):
+        """Register a child parser under ``name`` and each alias.
+
+        Args:
+            name: The canonical subcommand name as typed on the
+                command line. This is the value written to ``dest``
+                when the subcommand fires, regardless of which alias
+                the user typed.
+            child_parser: The :class:`Parser` for the subcommand.
+                Typically built by the ``SAXParser`` walker, but any
+                configured :class:`Parser` works.
+            aliases: Additional spellings that dispatch to
+                ``child_parser``. Aliases appear in help's
+                pseudo-action metavar as ``'name (alias1, alias2)'``.
+            help: One-line description shown in the parent's
+                ``--help`` under the subcommand listing. Omit to skip
+                the listing (the subcommand is still selectable, just
+                not enumerated).
+            deprecated: Reserved. Not yet wired to emit
+                ``WarningEvent`` on selection — always silent for now.
+
+        Raises:
+            ValueError: If ``name`` or any alias is already
+                registered. Names and aliases share one namespace —
+                an alias can't collide with a canonical name.
+        """
         if name in self._parsers:
             raise ValueError(f'duplicate subparser {name!r}')
         for alias in aliases:
@@ -98,16 +254,101 @@ class SubParsersAction(Action):
             self.metavar = '{%s}' % ','.join(self._canonical_names)
 
     def _get_subactions(self):
+        """Return pseudo-actions for help rendering.
+
+        Called by ``HelpFormatter._iter_indented_subactions`` — the
+        formatter checks ``getattr(action, '_get_subactions', None)``
+        and indents the result under the parent line. Returns an empty
+        list when no subcommand supplied ``help=``.
+        """
         return self._subactions
 
 
 class Parser:
+    """The imperative parser — the engine behind :class:`SAXParser`.
+
+    Owns the action table, the group table, and the recognizer loop.
+    Does **not** own a namespace: :meth:`iter_events` yields events
+    without writing anything; only :meth:`parse_into` /
+    :meth:`parse_args` / :meth:`parse_known_args` fold events into a
+    target.
+
+    **Construction.** Instantiate directly, then call
+    :meth:`add_argument` / :meth:`add_arg_group` / :meth:`add_mutex_group`
+    / :meth:`add_subparsers`. Every method returns something useful
+    (the action, the group, the subparser proxy) so construction can
+    chain.
+
+    **Compilation is eager.** Unlike ``SAXParser`` (which builds a
+    ``Parser`` lazily on first ``parse()``), a ``Parser`` is fully
+    constructed as soon as ``__init__`` returns. Adding an action
+    after parsing has started is possible but not recommended — the
+    parser caches ``_option_string_actions`` eagerly.
+
+    **Re-entrant.** A single ``Parser`` instance can parse multiple
+    ``argv`` lists; state that varies per-parse (extras accumulator,
+    ``seen_actions``) lives inside :meth:`iter_events`'s generator
+    frame, not on the instance.
+    """
+
     def __init__(self, prog=None, *, usage=None, description=None,
                  epilog=None, prefix_chars='-', fromfile_prefix_chars=None,
                  argument_default=None, allow_abbrev=True,
                  add_help=True, eager_help=True,
                  formatter_class=HelpFormatter,
                  color=True):
+        """Construct a parser.
+
+        All arguments are optional; the defaults produce an
+        argparse-equivalent configuration. ``SAXParser``'s
+        ``_compile()`` constructs one of these per handler using the
+        handler's class attributes.
+
+        Args:
+            prog: Program name in usage and error messages.
+                Auto-detected from ``sys.argv[0]`` and
+                ``__main__.__spec__`` when ``None`` — see
+                :func:`_prog_name`.
+            usage: Override for the auto-generated usage line. Pass
+                ``'%(prog)s [OPTS] <cmd>'`` for a custom format;
+                ``%(prog)s`` interpolates to ``prog``.
+            description: Text printed between the usage line and the
+                first group section. Rendered by the formatter.
+            epilog: Text printed after all groups. Same rendering
+                path as ``description``.
+            prefix_chars: Characters that mark options. Default
+                ``'-'``. Change to e.g. ``'-+'`` to allow
+                Windows-style ``/flag`` options alongside ``-flag``.
+            fromfile_prefix_chars: Characters that mark ``@file``
+                includes. When set, any token starting with one of
+                these is replaced by the arguments parsed from that
+                file's lines. See :meth:`convert_arg_line_to_args`
+                for the line-splitting strategy.
+            argument_default: Fallback default for every action
+                registered without an explicit ``default=``. ``None``
+                means "use ``None`` as the default", not "use the
+                action's built-in default" — argparse's convention.
+            allow_abbrev: When ``True``, unambiguous prefixes of long
+                options match their full form (``--ver`` matches
+                ``--verbose``). Ambiguous prefixes yield
+                :class:`AmbiguousOptionEvent`. Set ``False`` to
+                require exact matches only.
+            add_help: When ``True`` (default), auto-registers
+                ``-h/--help`` at the top of the action table.
+                ``SAXParser`` sets this to ``False`` because
+                ``_walk`` handles help registration itself.
+            eager_help: When ``True``, ``iter_events`` scans argv for
+                ``--help`` / ``--version`` **before** dispatching
+                anything — so ``mycli --bad-flag --help`` prints help
+                instead of erroring on ``--bad-flag``. Set ``False``
+                for argparse's stricter left-to-right behaviour.
+            formatter_class: Help formatter class. Defaults to the
+                copied CPython ``HelpFormatter`` (argparse-identical
+                output). Provide a subclass to customize rendering.
+            color: Enable ANSI colors in help when the output stream
+                supports it. Forwarded to the formatter's
+                ``_set_color``.
+        """
         self.prog = prog or _prog_name()
         self.usage = usage
         self.description = description
@@ -134,7 +375,7 @@ class Parser:
             '__options__': ArgGroup(
                 id='__options__', name='options', title='options'),
         }
-        self._arg_group_name_index: dict[str, str] = {}   # name -> id (user groups only)
+        self._arg_group_name_index: dict[str, str] = {}
         self._arg_group_order: list[str] = ['__positionals__', '__options__']
         self._mutex_groups: dict[str, MutexGroup] = {}
         self._subparsers_action: SubParsersAction | None = None
@@ -142,8 +383,54 @@ class Parser:
         if add_help:
             self.add_action(HelpAction(['-h', '--help']))
 
-    # ---------------------------------------------------------------- add
     def add_argument(self, *args, _group=None, _mutex=None, **kwargs) -> Action:
+        """Register an argument.
+
+        Argparse-shaped: positional arguments get a single string
+        (``add_argument('file')``); options get one or more option
+        strings (``add_argument('-v', '--verbose')``). The ``dest`` is
+        inferred for options from the first long option string, or
+        set explicitly via ``dest=``.
+
+        **Rejected kwargs.** ``action=`` and ``const=`` raise
+        ``TypeError`` — saxargparse has one value kind, and
+        ``append`` / ``count`` / ``store_const`` / ``store_true`` are
+        handler-body concerns (see the module docstring of
+        ``_action.py``). ``--color always`` vs ``--color`` is
+        expressed as two ``add_argument`` calls with the same option
+        string and different ``nargs``.
+
+        Args:
+            *args: For positionals, exactly one string: the ``dest``.
+                For options, one or more option strings, each starting
+                with a character from ``prefix_chars``. Order matters —
+                short first (``'-v', '--verbose'``) for conventional
+                usage/help rendering.
+            _group: Internal. An :class:`ArgGroup` id to route the
+                action into. Set by ``SAXParser``'s walker from
+                ``@arg_group``. Users rarely pass this directly; use
+                :meth:`add_arg_group` + ``_group=`` or the declarative
+                decorators.
+            _mutex: Internal. A :class:`MutexGroup` id. Same pattern
+                as ``_group``.
+            **kwargs: All the standard argparse kwargs except
+                ``action=`` and ``const=`` — see
+                :func:`make_action` for the full accepted set.
+
+        Returns:
+            The registered :class:`Action`. Useful for introspection
+            or manual routing.
+
+        Raises:
+            TypeError: On ``action=`` or ``const=``; on ``dest=``
+                supplied twice for a positional; on an option string
+                missing a prefix char.
+            ValueError: On invalid ``nargs`` (from
+                :func:`make_action`); on an option string that
+                conflicts with an existing action's option string
+                (unless the nargs bounds differ, in which case both
+                coexist as a multi-handler pair).
+        """
         if 'action' in kwargs:
             raise TypeError(
                 "'action=' is not supported: one value kind. For flags "
@@ -175,6 +462,45 @@ class Parser:
 
     def add_action(self, action: Action, *, group: str | None = None,
                    mutex: str | None = None) -> Action:
+        """Register a pre-built :class:`Action`.
+
+        The lower-level registration path. ``add_argument`` builds the
+        action via ``make_action`` and calls this; ``SAXParser``'s
+        walker calls it directly for ``HelpAction`` / ``VersionAction``
+        and for actions whose decorator kwargs have already been
+        validated.
+
+        **Conflict handling.** Two actions can share an option string
+        iff their ``_nargs_bounds`` differ — that's multi-handler
+        dispatch (``flag=True`` + ``nargs=1`` on ``--color``). Same
+        nargs bounds on the same option string raise
+        :class:`~saxargparse.ArgumentError` at registration time.
+
+        **Group routing.** ``group=None`` (default) auto-routes by
+        positionality: options go to ``'__options__'``, positionals to
+        ``'__positionals__'``. Pass an explicit group id to route
+        otherwise. ``SAXParser``'s walker always passes one — built-in
+        groups are only reached when no ``@arg_group`` decorator
+        applies.
+
+        Args:
+            action: The :class:`Action` to register.
+            group: An :class:`ArgGroup` id. ``None`` means
+                auto-routing.
+            mutex: A :class:`MutexGroup` id. ``None`` means "not in a
+                mutex group".
+
+        Returns:
+            The registered action, unchanged.
+
+        Raises:
+            ValueError: On ``nargs=0`` for a positional (invalid —
+                positionals always consume at least zero tokens, but a
+                ``nargs=0`` positional can't match); on an unknown
+                ``group`` or ``mutex`` id.
+            ArgumentError: On an option string conflict with an
+                existing action of the same nargs bounds.
+        """
         if not action.option_strings and action.nargs == 0:
             raise ValueError('nargs=0 / flag=True is invalid for '
                              'positional arguments')
@@ -209,6 +535,28 @@ class Parser:
 
     def add_arg_group(self, *, id, name=None, title=None,
                       description=None) -> ArgGroup:
+        """Create a named :class:`ArgGroup`.
+
+        Args:
+            id: The lookup key in ``Parser._arg_groups``. Must be
+                unique. Cannot start and end with ``__`` (that pattern
+                is reserved for the two built-in groups).
+            name: Display name. Defaults to ``id`` when omitted.
+            title: Section heading in ``--help``. Defaults to
+                ``name`` (or ``id`` when ``name`` is also ``None``).
+            description: Text under the heading. ``None`` renders no
+                description line.
+
+        Returns:
+            The created :class:`ArgGroup`. Registration order is
+            preserved in ``_arg_group_order`` — that's the render
+            order in ``--help``, after the two built-ins.
+
+        Raises:
+            ValueError: On a duplicate id; on a reserved
+                ``__...__`` id; on a duplicate display name (names
+                share a namespace across user groups).
+        """
         if not id:
             raise ValueError('arg group id is required')
         if id in self._arg_groups:
@@ -232,6 +580,29 @@ class Parser:
 
     def add_mutex_group(self, *, id, name=None, required=False,
                         arg_group_id=None) -> MutexGroup:
+        """Create a :class:`MutexGroup`.
+
+        Args:
+            id: The lookup key in ``Parser._mutex_groups``. Must be
+                unique.
+            name: Display name for error messages. ``None`` (default)
+                means id-only — messages use argparse's standard
+                wording without a group suffix.
+            required: When ``True``, at least one member must fire.
+                Missing-mutex yields :class:`MutexRequiredEvent` after
+                defaults, before :class:`EndEvent`.
+            arg_group_id: The enclosing :class:`ArgGroup`, or ``None``
+                for a top-level mutex group. Members render under that
+                group's heading. A mutex group cannot span multiple
+                arg groups.
+
+        Returns:
+            The created :class:`MutexGroup`.
+
+        Raises:
+            ValueError: On a duplicate id; on an unknown
+                ``arg_group_id``.
+        """
         if not id:
             raise ValueError('mutex group id is required')
         if id in self._mutex_groups:
@@ -249,6 +620,38 @@ class Parser:
     def add_subparsers(self, *, dest=SUPPRESS, required=False,
                        title=None, description=None,
                        metavar=None, help=None) -> SubParsersAction:
+        """Create the :class:`SubParsersAction` for subcommand dispatch.
+
+        Only one subparser group is allowed per parser — argparse's
+        restriction, preserved here.
+
+        The subparser action renders as a positional in
+        ``'__positionals__'`` by default. When ``title`` or
+        ``description`` is given, it becomes its own arg group instead,
+        rendering as a named section in ``--help``.
+
+        Args:
+            dest: Attribute name for the chosen subcommand's
+                canonical name. ``SUPPRESS`` (default) means no
+                write.
+            required: When ``True``, argv must include a subcommand.
+            title: Section heading for the subcommand group. Passing
+                this (or ``description``) moves the subparser action
+                into its own arg group.
+            description: Text under the section heading.
+            metavar: Replacement for the auto-generated
+                ``{cmd1,cmd2,...}`` choices listing.
+            help: Help text for the subparser line itself.
+
+        Returns:
+            The created :class:`SubParsersAction`. Call
+            ``.add_parser(name, child_parser, **kwargs)`` on it to
+            register subcommands.
+
+        Raises:
+            ValueError: If a subparser group is already registered —
+                only one per parser.
+        """
         if self._subparsers_action is not None:
             raise ValueError('only one subparsers group per parser')
         action = SubParsersAction(
@@ -272,8 +675,19 @@ class Parser:
             self._arg_groups['__positionals__'].actions.append(action)
         return action
 
+
     # ---- copy helpers
     def _get_positional_kwargs(self, dest, **kwargs):
+        """Normalise kwargs for a positional argument.
+
+        Sets ``required=True`` for positionals whose nargs minimum is
+        positive (``None``, int, ``'2+'``, ``'2-4'``). Positionals with
+        ``'?'``, ``'*'``, ``'...'``, or any ``'0-...'`` range are not
+        required — they can match zero tokens.
+
+        Rejects ``required=`` from the caller (positionals decide
+        their own requiredness from ``nargs``).
+        """
         if 'required' in kwargs:
             raise TypeError("'required' is an invalid argument for positionals")
         nargs = kwargs.get('nargs')
@@ -285,6 +699,13 @@ class Parser:
         return dict(kwargs, dest=dest, option_strings=[])
 
     def _get_optional_kwargs(self, *args, **kwargs):
+        """Normalise kwargs for an option — validates prefix chars,
+        infers ``dest`` from the first long option string.
+
+        Dest inference priority: single-dash-long (``-foo``) beats
+        short (``-f``) beats two-dash-long (``--foo``). Hyphens become
+        underscores: ``'--log-file'`` → ``'log_file'``.
+        """
         chars = self.prefix_chars
         option_strings = []
         for s in args:
@@ -311,6 +732,24 @@ class Parser:
         return dict(kwargs, dest=dest, option_strings=option_strings)
 
     def _parse_optional(self, arg_string):
+        """Classify one token as option, positional, or ``'--'``.
+
+        Returns:
+            - ``None`` for a positional token (any of: not
+              prefix-prefixed, single character, a lone negative
+              number when no negative-number options exist, contains
+              a space).
+            - A list of ``(action, option_string, sep, explicit_arg)``
+              tuples. Length 1 for exact match; length >1 for
+              abbreviation ambiguity or multi-handler dispatch — the
+              caller distinguishes by checking whether the option
+              strings differ.
+            - A list with a single ``(None, arg_string, None, None)``
+              tuple for an unrecognized option-like token (starts with
+              a prefix char, no match found).
+
+        Adapted from CPython's ``ArgumentParser._parse_optional``.
+        """
         if not arg_string or arg_string[0] not in self.prefix_chars:
             return None
         if arg_string in self._option_string_actions:
@@ -333,6 +772,20 @@ class Parser:
         return [(None, arg_string, None, None)]
 
     def _get_option_tuples(self, option_string):
+        """Resolve abbreviated options and bundled short flags.
+
+        Called from ``_parse_optional`` when the full token isn't an
+        exact option match. Two cases:
+
+        - Two-prefix-char tokens (``--fo``): try every registered
+          option string as a prefix (when ``allow_abbrev`` is on).
+        - Single-prefix-char tokens (``-xyz``): resolve ``-x`` as a
+          bundled short option, with ``-y`` and ``-z`` as either
+          further bundled flags or an explicit argument (``-ofile``
+          means ``-o=file``).
+
+        Adapted from CPython's ``ArgumentParser._get_option_tuples``.
+        """
         result = []
         chars = self.prefix_chars
         if option_string[0] in chars and option_string[1] in chars:
@@ -363,6 +816,17 @@ class Parser:
         return result
 
     def _read_args_from_files(self, arg_strings):
+        """Expand ``@file`` includes recursively.
+
+        Called by ``iter_events`` when ``fromfile_prefix_chars`` is
+        set. Each token starting with one of those characters is
+        replaced by the lines of the referenced file, each line split
+        via ``convert_arg_line_to_args``. Recursion handles
+        ``@file`` within ``@file``.
+
+        Raises ``ArgumentError`` (caught by ``iter_events``, converted
+        to :class:`AtFileErrorEvent`) on file read failure.
+        """
         new = []
         for s in arg_strings:
             if not s or s[0] not in self.fromfile_prefix_chars:
@@ -379,12 +843,48 @@ class Parser:
         return new
 
     def convert_arg_line_to_args(self, arg_line):
+        """Split one line from an ``@file`` into argv tokens.
+
+        Called by ``_read_args_from_files`` for each line in a file
+        included via ``fromfile_prefix_chars``. The default treats
+        each line as exactly one argument — matching argparse's
+        default behaviour. Override to support shell-style quoting,
+        comma-separated values, or any other per-line structure.
+
+        Returns:
+            A list of argument strings. The list is spliced into the
+            argv position where the ``@file`` token appeared.
+
+        Example:
+            Shell-quote-aware:
+
+            ```python
+            import shlex
+            class MyParser(Parser):
+                def convert_arg_line_to_args(self, line):
+                    return shlex.split(line)
+            ```
+        """
         return [arg_line]
 
     # ---------------------------------------------------------------- eager
     def _prescan_help_version(self, args):
-        """Find the first --help / --version before '--'. Exact matches
-        only; bundled short flags are expanded."""
+        """Scan argv for ``--help`` / ``--version`` before parsing.
+
+        Runs when ``eager_help`` is on (default). Returns the first
+        matching :class:`HelpRequestedEvent` or
+        :class:`VersionRequestedEvent` found **before** any ``'--'``
+        separator, so ``mycli --bad-flag --help`` prints help instead
+        of erroring on ``--bad-flag``.
+
+        Matches exact option strings only — ``--hel`` (abbreviation)
+        does not trigger eager help; it falls through to normal parse
+        and fires via abbreviation matching. Bundled short flags
+        (``-vh``) are expanded: any short flag inside a bundle that
+        maps to a help action fires eager help.
+
+        Returns ``None`` when no help/version token is present.
+        """
         if not args:
             return None
 
@@ -433,6 +933,65 @@ class Parser:
 
     # ---------------------------------------------------------------- parse
     def iter_events(self, args=None):
+        """Yield events as argv is consumed. **The streaming primitive.**
+
+        The core loop that everything else builds on. Yields frozen
+        :mod:`saxargparse._events` instances in left-to-right argv
+        order. No mutation of any target — consumers fold events into
+        a target themselves (``parse_into`` / ``parse_args``) or
+        dispatch to hooks (``SAXParser``).
+
+        **Stream contract** (summarised — see ``_events.py`` for the
+        full spec):
+
+        - Always begins with :class:`StartEvent`, ends with
+          :class:`EndEvent`, even on error.
+        - Action events interleave left-to-right. Bundled short flags
+          produce one ``OptionEvent`` per character.
+        - Positionals that span multiple tokens fire when their span
+          ends — after the following option if the following token is
+          also positional. This is argparse's buffer-to-end-of-stream
+          behaviour.
+        - :class:`DefaultEvent` fires after all explicit events, once
+          per unseen action.
+        - Required checks fire after defaults, immediately before
+          ``EndEvent``.
+        - Eager help/version short-circuits: the stream becomes
+          ``[StartEvent, HelpRequestedEvent, EndEvent]``.
+
+        **Errors don't stop iteration.** An :class:`ErrorEvent`
+        subclass yields, then the loop continues — the next event
+        (typically ``EndEvent``) follows. Consumers wanting strict
+        behaviour (``parse_args``) raise on the first error event;
+        consumers wanting lenient behaviour (a custom
+        ``on_error`` override) inspect and continue.
+
+        **Re-entrant.** Each call gets its own generator with its own
+        per-parse state. Multiple simultaneous ``iter_events`` on the
+        same ``Parser`` are safe.
+
+        Args:
+            args: Argument list to consume. Defaults to
+                ``sys.argv[1:]`` when ``None``. The list is copied —
+                iteration doesn't mutate the caller's list.
+
+        Yields:
+            Every event type in the ``saxargparse._events.Event``
+            union.
+
+        Example:
+            Fold into a dict instead of a ``Namespace``::
+
+                cfg = {}
+                for ev in parser.iter_events(['--port', '8080']):
+                    if isinstance(ev, (OptionEvent, PositionalEvent)):
+                        cfg[ev.action.dest] = ev.values
+                    elif isinstance(ev, DefaultEvent):
+                        cfg.setdefault(ev.action.dest, ev.value)
+                    elif isinstance(ev, EndEvent):
+                        if ev.extras:
+                            print(f'unrecognized: {ev.extras}')
+        """
         if args is None:
             args = sys.argv[1:]
         else:
@@ -699,7 +1258,7 @@ class Parser:
             yield SubparserEndEvent(name, canonical, child_extras)
             extras.extend(child_extras)
 
-        # ---- consume_positionals (unchanged — single handler per slot)
+        # ---- consume_positionals
         positionals = [a for a in self._actions if not a.option_strings]
 
         def consume_positionals(start):
@@ -786,16 +1345,20 @@ class Parser:
 
     # ---------------------------------------------------------------- fold
     def _fold_events(self, target, args=None):
-        """Fold iter_events into target. Returns the extras list.
+        """Fold ``iter_events`` into ``target``. Returns the extras list.
 
-        Shared by parse_into, parse_args, parse_known_args. Does NOT
-        check extras or call __post_init__ — those are per-method policy.
+        Shared engine behind :meth:`parse_into`, :meth:`parse_args`,
+        and :meth:`parse_known_args`. Does **not** check extras or
+        call ``__post_init__`` — those are per-method policy.
 
-        Raises ArgumentError on any ErrorEvent, SystemExit(0) on help/version.
-        Raises NotImplementedError if the parser has multi-handler options.
+        Raises :class:`ArgumentError` on any :class:`ErrorEvent`,
+        ``SystemExit(0)`` on ``--help`` / ``--version``. Raises
+        :class:`NotImplementedError` up-front if the parser has
+        multi-handler options (two handlers for one option string with
+        different ``nargs``) — attribute-based folding can't
+        reconcile the type mismatch (a flag writes ``True``, a value
+        handler writes the value).
         """
-        # Multi-handler options write incompatible types to the same dest;
-        # attribute-based folding can't give a coherent result.
         for opt, actions in self._option_string_actions.items():
             if len(actions) > 1:
                 raise NotImplementedError(
@@ -827,23 +1390,48 @@ class Parser:
             elif isinstance(ev, ErrorEvent):
                 raise ArgumentError(ev.action, ev.message)
             elif isinstance(ev, EndEvent):
-                extras = ev.extras       # last EndEvent wins (top-level)
+                extras = ev.extras
         return extras
 
     def parse_into(self, target, args=None):
-        """Fold the event stream into `target` using argparse semantics.
+        """Fold the event stream into ``target`` using argparse semantics.
 
-        - OptionEvent / PositionalEvent → setattr(target, dest, values)
-        - DefaultEvent → setattr if absent
-        - SubparserStartEvent → setattr(target, dest, canonical_name)
-        - WarningEvent → write to stderr
-        - HelpRequestedEvent / VersionRequestedEvent → print + SystemExit(0)
-        - ErrorEvent → raise ArgumentError
-        - Non-empty EndEvent.extras → raise ArgumentError
-        - Calls target.__post_init__() once at end if defined
+        ``target`` is the destination — a class (instantiated) or an
+        instance (mutated). The full mapping:
 
-        `target` can be a class (instantiated) or an instance (mutated).
-        Multi-handler options raise NotImplementedError.
+        - :class:`OptionEvent` / :class:`PositionalEvent` →
+          ``setattr(target, ev.action.dest, ev.values)``
+        - :class:`DefaultEvent` → ``setattr`` only if the attribute
+          is absent
+        - :class:`SubparserStartEvent` → ``setattr(target, action.dest,
+          canonical_name)`` when ``dest`` is not ``SUPPRESS``
+        - :class:`WarningEvent` → write to stderr
+        - :class:`HelpRequestedEvent` / :class:`VersionRequestedEvent`
+          → print, then ``SystemExit(0)``
+        - :class:`ErrorEvent` → raise :class:`ArgumentError`
+        - ``EndEvent.extras`` non-empty → raise :class:`ArgumentError`
+          with argparse's "unrecognized arguments" message
+        - ``target.__post_init__()`` → called once at the end, if defined
+
+        **The ``__post_init__`` call is the key difference from**
+        :meth:`parse_args`. Use ``parse_into`` when you want dataclass
+        validation to run after every attribute is set — the natural
+        place for "if verbose and not output: raise" checks that
+        argparse users typically implement in ``main()``.
+
+        Args:
+            target: The destination. A class is instantiated
+                (``Config()``); an instance is mutated in place.
+            args: Argument list. Defaults to ``sys.argv[1:]``.
+
+        Returns:
+            The target, after mutation and ``__post_init__``.
+
+        Raises:
+            ArgumentError: On any parse error, including
+                unrecognized tokens in ``extras``.
+            NotImplementedError: If the parser has multi-handler
+                options.
         """
         if isinstance(target, type):
             target = target()
@@ -858,17 +1446,44 @@ class Parser:
         return target
 
     def parse_args(self, args=None, namespace=None):
-        """Parse args into a Namespace. Mirrors argparse's parse_args.
+        """Parse args into a :class:`Namespace` — argparse-compatible.
 
-        Returns a Namespace. Raises ArgumentError on any parse error,
-        including unrecognized tokens.
+        Mirrors ``argparse.ArgumentParser.parse_args`` except for one
+        behavioural difference: **parse errors raise
+        :class:`ArgumentError` instead of calling ``sys.exit(2)``.**
+        This matches the rest of saxargparse and keeps ``parse_args``
+        usable in tests without catching ``SystemExit``. Wrap in
+        ``try / except ArgumentError`` for argparse-like exit:
 
-        Unlike ``parse_into``, this method does **not** call
-        ``namespace.__post_init__()`` — it's argparse-compatible, no magic.
-        Use ``parse_into(Config, args)`` when you want dataclass validation.
+        ```python
+        try:
+            ns = parser.parse_args(argv)
+        except ArgumentError as exc:
+            print(f'error: {exc}', file=sys.stderr)
+            sys.exit(2)
+        ```
 
-        Pass ``namespace=`` to mutate an existing Namespace instead of
-        creating a fresh one.
+        ``--help`` and ``--version`` still call ``SystemExit(0)`` —
+        that behaviour is preserved.
+
+        **No ``__post_init__``.** This method is intentionally magic-free
+        for argparse compatibility. Use :meth:`parse_into` with a
+        dataclass target when you want the validation hook.
+
+        Args:
+            args: Argument list. Defaults to ``sys.argv[1:]``.
+            namespace: Existing :class:`Namespace` to mutate.
+                ``None`` (default) creates a fresh one.
+
+        Returns:
+            The populated :class:`Namespace` — either ``namespace``
+            when provided, or a new one.
+
+        Raises:
+            ArgumentError: On any parse error, including
+                unrecognized tokens.
+            NotImplementedError: If the parser has multi-handler
+                options.
         """
         if namespace is None:
             namespace = Namespace()
@@ -881,10 +1496,35 @@ class Parser:
         return namespace
 
     def parse_known_args(self, args=None, namespace=None):
-        """Parse args, returning (Namespace, extras).
+        """Parse args, returning ``(Namespace, extras)`` — argparse-compatible.
 
-        Mirrors argparse's parse_known_args. Unrecognized tokens go into
-        the returned extras list; all other parse errors raise ArgumentError.
+        Mirrors ``argparse.ArgumentParser.parse_known_args``:
+        unrecognized tokens go into the returned extras list instead
+        of raising. **All other parse errors still raise
+        :class:`ArgumentError`** — invalid values, mutex violations,
+        missing required options, and unknown subcommands are not
+        recoverable via extras.
+
+        The distinction is: "we don't know what these tokens mean"
+        versus "these tokens are wrong". Only the first becomes
+        extras.
+
+        Like :meth:`parse_args`, this method does **not** call
+        ``__post_init__``.
+
+        Args:
+            args: Argument list. Defaults to ``sys.argv[1:]``.
+            namespace: Existing :class:`Namespace` to mutate.
+                ``None`` creates a fresh one.
+
+        Returns:
+            A ``(Namespace, list[str])`` tuple. The list is empty when
+            all tokens were recognized.
+
+        Raises:
+            ArgumentError: On any non-extras parse error.
+            NotImplementedError: If the parser has multi-handler
+                options.
         """
         if namespace is None:
             namespace = Namespace()
@@ -892,6 +1532,15 @@ class Parser:
         return namespace, extras
 
     def _apply(self, target, action, values, option_string):
+        """Write one action's result to the target.
+
+        The bridge between event values and namespace attributes.
+        Special-cases ``nargs=0`` (flag): a non-``--no-*`` flag writes
+        ``True``; a ``--no-*`` prefixed spelling writes ``False``.
+        Everything else writes ``values`` verbatim — the caller's
+        destination handles the list-vs-scalar distinction by reading
+        the attribute.
+        """
         if action.nargs == 0:
             neg = bool(option_string) and option_string.startswith('--no-')
             setattr(target, action.dest, not neg)
@@ -900,12 +1549,34 @@ class Parser:
 
     # ---------------------------------------------------------------- format
     def _get_formatter(self, file=None):
+        """Instantiate the configured formatter class.
+
+        Passes ``prog`` and applies ``_set_color(self.color)`` when
+        supported. ``file=`` is forwarded for the color-capability
+        check — a ``StringIO`` has no ``isatty()`` and colors are
+        disabled for it.
+        """
         formatter = self.formatter_class(prog=self.prog)
         if hasattr(formatter, '_set_color'):
             formatter._set_color(self.color, file=file)
         return formatter
 
     def format_usage(self, formatter=None):
+        """Return the usage line as a string.
+
+        The usage line is ``usage: <prog> [<optional1>] [<optional2>]
+        <positional1> ...`` — argparse-style, honoring mutex groups as
+        ``[-a | -b]`` (optional) or ``(-a | -b)`` (required).
+
+        Args:
+            formatter: Optional :class:`HelpFormatter` instance.
+                ``None`` (default) creates one via
+                :meth:`_get_formatter`.
+
+        Returns:
+            The usage text, including the trailing blank line
+            (argparse convention).
+        """
         if formatter is None:
             formatter = self._get_formatter()
         formatter.add_usage(self.usage, self._actions,
@@ -913,14 +1584,32 @@ class Parser:
         return formatter.format_help()
 
     def format_help(self, formatter=None):
+        """Return the full ``--help`` text as a string.
+
+        Sections rendered, in order:
+
+        1. Usage line
+        2. Description (if set)
+        3. Each :class:`ArgGroup` in ``_arg_group_order`` — the two
+           built-ins first, then user groups in declaration order.
+           Empty groups (no visible actions) are skipped.
+        4. Epilog (if set)
+
+        Args:
+            formatter: Optional :class:`HelpFormatter` instance.
+                ``None`` uses :meth:`_get_formatter`.
+
+        Returns:
+            The complete help text as a string. Callers typically
+                write it to stdout (``print(parser.format_help())``)
+                or serve it over RPC — no implicit exit, no implicit
+                I/O.
+        """
         if formatter is None:
             formatter = self._get_formatter()
 
-        # usage
         formatter.add_usage(self.usage, self._actions,
                             list(self._mutex_groups.values()), None)
-
-        # description
         formatter.add_text(self.description)
 
         for gid in self._arg_group_order:
@@ -931,7 +1620,5 @@ class Parser:
             formatter.add_arguments(group.actions)
             formatter.end_section()
 
-        # epilog
         formatter.add_text(self.epilog)
-
         return formatter.format_help()
