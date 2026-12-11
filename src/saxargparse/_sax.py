@@ -55,6 +55,8 @@ namespace class's docstring for the three usage modes.
 """
 
 import sys
+from typing import Any
+from collections.abc import Callable
 
 from ._action import Action, HelpAction, VersionAction
 from ._constants import SUPPRESS, ArgumentError
@@ -250,65 +252,155 @@ def _make_decorator(spec_cls, *args, **kwargs):
     return deco
 
 
-def argument(*args, **kwargs):
+def _build_kwargs(*, dest, nargs, flag, type, choices, default, required,
+                  help, metavar, deprecated, single) -> dict[str, Any]:
+    """Assemble non-default kwargs for ``Parser.add_argument``."""
+    kw: dict[str, Any] = {}
+    if dest is not None:
+        kw['dest'] = dest
+    if nargs is not None:
+        kw['nargs'] = nargs
+    if flag:
+        kw['flag'] = True
+    if type is not None:
+        kw['type'] = type
+    if choices is not None:
+        kw['choices'] = choices
+    if default is not ...:
+        kw['default'] = default
+    if required:
+        kw['required'] = True
+    if help is not None:
+        kw['help'] = help
+    if metavar is not None:
+        kw['metavar'] = metavar
+    if deprecated:
+        kw['deprecated'] = True
+    if single:
+        kw['single'] = True
+    return kw
+
+
+def argument(
+    *args: str,
+    dest: str | None = None,
+    nargs: str | int | None = None,
+    flag: bool = False,
+    type: Callable[[str], Any] | None = None,
+    choices: Any = None,
+    default: Any = ...,
+    required: bool = False,
+    help: str | None = None,
+    metavar: Any = None,
+    deprecated: bool = False,
+    single: bool = False,
+) -> Callable[..., Any]:
     """Declare an action on a handler method.
 
-    The primary decorator. ``args`` and ``kwargs`` are exactly what
-    :meth:`~saxargparse.Parser.add_argument` accepts, plus the
-    ``flag=True`` sugar (mutually exclusive with ``nargs=``).
-
-    The decorated method becomes the handler for the action. It
-    receives one event — :class:`~saxargparse.OptionEvent` for options,
+    The primary decorator. The decorated method becomes the handler
+    for the action. It receives one event —
+    :class:`~saxargparse.OptionEvent` for options,
     :class:`~saxargparse.PositionalEvent` for positionals — and does
-    whatever the CLI needs:
+    whatever the CLI needs.
 
-    ```python
-    class CLI(SAXParser):
-        @argument('files', nargs='+', metavar='FILE')
-        def _files(self, ev):
-            self.files = ev.values
+    Args:
+        *args: One or more option strings (``'-v', '--verbose'``) for
+            options, or a single destination name (``'file'``) for
+            positionals. Order matters for options — the first entry
+            drives the usage line, so declare short before long to
+            match argparse's convention.
+        dest: Attribute name on the sink. Inferred from ``*args`` when
+            omitted — ``'--log-file'`` becomes ``'log_file'``,
+            ``'-v'`` becomes ``'v'``. Must not be supplied for
+            positionals (their single ``*args`` string is the dest).
+        nargs: Argument count. See :attr:`~saxargparse.Action.nargs`
+            for the full set of accepted values. ``None`` (default)
+            means one value.
+        flag: When ``True``, the action takes no value (sugar for
+            ``nargs=0``). Mutually exclusive with an explicit
+            ``nargs=``.
+        type: Per-token converter. ``None`` (default) means ``str`` —
+            no conversion.
+        choices: Allowed values, checked after ``type=`` conversion.
+        default: Value for :class:`~saxargparse.DefaultEvent` when the
+            action doesn't fire. Omitted (``...``) means "use the
+            parser's ``argument_default`` if any". Pass ``None``
+            explicitly to suppress ``argument_default``.
+        required: For options, "must fire at least once". Positionals
+            get this auto-set from ``nargs``.
+        help: Help text for ``--help``. :data:`~saxargparse.SUPPRESS`
+            hides the action from the rendering entirely — it still
+            parses, it just doesn't show up.
+        metavar: Name shown in help in place of ``dest.upper()``. Can
+            be a string (``'FILE'``) or a tuple for ``nargs > 1``
+            (``('SRC', 'DST')`` for ``nargs=2``).
+        deprecated: When ``True``, the first time this action fires
+            with a given option string,
+            :class:`~saxargparse.WarningEvent` is yielded. Non-fatal.
+        single: When ``True``, the second occurrence yields
+            :class:`~saxargparse.DuplicateEvent` and the handler body
+            does **not** run for the second occurrence.
 
-        @argument('-v', '--verbose', flag=True)
-        def _verbose(self, ev):
-            self.verbose = getattr(self, 'verbose', 0) + 1
-    ```
+    Returns:
+        A decorator that wraps the method as an ``_ActionMethod``
+        descriptor. Stackable — a second ``@argument`` on the same
+        method appends a spec rather than replacing. Multi-handler
+        dispatch is also supported: two methods may share one option
+        string if their ``nargs`` bounds differ.
 
-    **Stacking.** Multiple ``@argument`` on one method share the body.
-    Each spec becomes a separate :class:`~saxargparse.Action`; both
-    dispatch to the same bound method. ``ev.option_string`` disambiguates:
+    Example:
+        Basic usage::
 
-    ```python
-    @argument('-v', '--verbose', flag=True, help='verbose')
-    @argument('-q', '--quiet', flag=True, help='quiet')
-    def _verbosity(self, ev):
-        self.mode = ev.option_string.lstrip('-')
-    ```
+            class CLI(SAXParser):
+                @argument('files', nargs='+', metavar='FILE')
+                def _files(self, ev):
+                    self.files = ev.values
 
-    Stacked decorators register in top-of-source order — the outermost
-    decorator renders first in ``--help``. That matches how a reader
-    scans the source.
+                @argument('-v', '--verbose', flag=True)
+                def _verbose(self, ev):
+                    self.verbose = getattr(self, 'verbose', 0) + 1
 
-    **Multi-handler.** Two methods can share one option string when
-    their ``nargs`` bounds differ:
+        **Stacking.** Multiple ``@argument`` on one method share the
+        body. Each spec becomes a separate
+        :class:`~saxargparse.Action`; both dispatch to the same bound
+        method. ``ev.option_string`` disambiguates::
 
-    ```python
-    @argument('--color', flag=True)
-    def _color_auto(self, ev):
-        self.color = 'auto'
+            @argument('-v', '--verbose', flag=True, help='verbose')
+            @argument('-q', '--quiet', flag=True, help='quiet')
+            def _verbosity(self, ev):
+                self.mode = ev.option_string.lstrip('-')
 
-    @argument('--color', metavar='WHEN')
-    def _color_set(self, ev):
-        self.color = ev.values
-    ```
+        Stacked decorators register in top-of-source order — the
+        outermost decorator renders first in ``--help``. That matches
+        how a reader scans the source.
 
-    Dispatch picks the longest match; ties go to first-declared.
-    Same-``nargs`` handlers for one option string raise
-    :class:`~saxargparse.ArgumentError` at compile time.
+        **Multi-handler.** Two methods can share one option string
+        when their ``nargs`` bounds differ::
+
+            @argument('--color', flag=True)
+            def _color_auto(self, ev):
+                self.color = 'auto'
+
+            @argument('--color', metavar='WHEN')
+            def _color_set(self, ev):
+                self.color = ev.values
+
+        Dispatch picks the longest match; ties go to first-declared.
+        Same-``nargs`` handlers for one option string raise
+        :class:`~saxargparse.ArgumentError` at compile time.
     """
-    return _make_decorator(_ArgumentSpec, args, kwargs)
+    return _make_decorator(
+        _ArgumentSpec, args,
+        _build_kwargs(
+            dest=dest, nargs=nargs, flag=flag, type=type,
+            choices=choices, default=default, required=required,
+            help=help, metavar=metavar, deprecated=deprecated,
+            single=single,
+        ),
+    )
 
 
-def help(*option_strings, help_text=None):
+def help(*option_strings: str, help_text: str | None = None) -> Callable[..., Any]:
     """Declare a help action on a handler method.
 
     The method body, if present, fires on
@@ -317,12 +409,25 @@ def help(*option_strings, help_text=None):
     (print help, exit 0). Omit the body — or don't use the decorator at
     all — to accept the default.
 
-    ```python
-    @help('-?', help_text='show custom help')
-    def _custom_help(self, ev):
-        print('my custom help')
-        raise SystemExit(0)
-    ```
+    Args:
+        *option_strings: Spellings for the help action —
+            conventionally ``'-h', '--help'``. Any strings work;
+            ``'-?'`` or ``'--help-me'`` are valid for non-standard
+            flags.
+        help_text: Help text shown in the rendering. ``None`` falls
+            back to the standard ``'show this help message and exit'``.
+
+    Returns:
+        A decorator that wraps the method as an ``_ActionMethod``
+        descriptor bound to the help action.
+
+    Example:
+        Custom help flag with a custom body::
+
+            @help('-?', help_text='show custom help')
+            def _custom_help(self, ev):
+                print('my custom help')
+                raise SystemExit(0)
 
     If no ``@help`` is declared and ``AUTO_HELP`` is ``True`` (default),
     ``-h/--help`` is auto-registered.
@@ -333,19 +438,37 @@ def help(*option_strings, help_text=None):
     return _make_decorator(_HelpSpec, option_strings, help_text)
 
 
-def version(*option_strings, version=None, help_text=None):
+def version(
+    *option_strings: str,
+    version: str | None = None,
+    help_text: str | None = None,
+) -> Callable[..., Any]:
     """Declare a version action on a handler method.
 
     ``version=`` overrides the handler's ``VERSION`` class attribute
     for this specific action. If neither is set, the version is ``None``
     and the default handler prints an empty line — set one of them.
 
-    ```python
-    @version('--version', version='1.0.0')
-    def _version(self, ev):
-        print(f'mycli version {ev.version}')
-        raise SystemExit(0)
-    ```
+    Args:
+        *option_strings: Spellings for the version action —
+            conventionally ``'--version'`` or ``'-V', '--version'``.
+        version: The version string to print. Omit to fall back to
+            the handler's ``VERSION`` class attribute.
+        help_text: Help text shown in the rendering. ``None`` falls
+            back to the standard ``"show program's version number and
+            exit"``.
+
+    Returns:
+        A decorator that wraps the method as an ``_ActionMethod``
+        descriptor bound to the version action.
+
+    Example:
+        Custom body::
+
+            @version('--version', version='1.0.0')
+            def _version(self, ev):
+                print(f'mycli version {ev.version}')
+                raise SystemExit(0)
 
     If ``VERSION`` is set and no ``@version`` is declared, ``--version``
     is auto-added.
@@ -429,8 +552,38 @@ class _ArgGroupNamespace:
 
     __name__ = 'arg_group'
 
-    def __call__(self, name, *, id=None, title=None, description=None):
+    def __call__(
+        self,
+        name: str,
+        *,
+        id: str | None = None,
+        title: str | None = None,
+        description: str | None = None,
+    ) -> Callable[..., Any]:
         """Tag the decorated method into a named argument group.
+
+        The first positional argument is a lookup key — tried by
+        ``id`` first, then by ``name``. If nothing matches, a new
+        group is created with ``id = id or name``, ``name = name``.
+        Subsequent tags with the same name or id join the existing
+        group.
+
+        Args:
+            name: Display name for the group and lookup key for
+                joining. Rendered as the section header when
+                ``title`` is omitted.
+            id: Short lookup key. Overrides ``name`` for joining and
+                for the internal ``_arg_groups`` dict key. Useful
+                when the display name is long
+                (``'Logging options', id='log'``).
+            title: Section header to render in ``--help``. Overrides
+                ``name`` in the display. ``None`` renders ``name``.
+            description: Text under the section header. ``None`` or
+                empty renders no description line.
+
+        Returns:
+            A decorator that attaches the group metadata to the
+            decorated method.
 
         See the class docstring for the full mechanism.
         """
@@ -439,12 +592,33 @@ class _ArgGroupNamespace:
             return _apply_arg_group_tag(target, spec)
         return deco
 
-    def begin(self, name, *, id=None, title=None, description=None):
+    def begin(
+        self,
+        name: str,
+        *,
+        id: str | None = None,
+        title: str | None = None,
+        description: str | None = None,
+    ) -> Callable[..., Any]:
         """Open a bracket; subsequent methods join the group.
 
-        The decorated method is the **first member** of the group. Use
-        :meth:`end` on the last member to close the bracket explicitly,
-        or let the class boundary close it.
+        The decorated method is the **first member** of the group.
+        Every method between ``begin`` and ``end`` joins without
+        per-member tags. The bracket auto-closes at the class
+        boundary if no ``end()`` is placed.
+
+        Args:
+            name: Display name for the group and lookup key.
+            id: Short lookup key. Defaults to ``name``.
+            title: Section header for ``--help``. Defaults to ``name``.
+            description: Text under the header. ``None`` renders no
+                description line.
+
+        Returns:
+            A decorator that opens the bracket on the decorated method.
+
+        Use :meth:`end` on the last member to close the bracket
+        explicitly, or let the class boundary close it.
         """
         spec = _ArgGroupSpec(name, id=id, title=title, description=description)
         def deco(target):
@@ -464,7 +638,7 @@ class _ArgGroupNamespace:
             return target
         return deco
 
-    def end(self):
+    def end(self) -> Callable[..., Any]:
         """Close the current bracket.
 
         Placed on the **last member** of the group — that method is
@@ -524,8 +698,35 @@ class _MutexGroupNamespace:
 
     __name__ = 'mutex_group'
 
-    def __call__(self, name=None, *, id=None, required=False):
+    def __call__(
+        self,
+        name: str | None = None,
+        *,
+        id: str | None = None,
+        required: bool = False,
+    ) -> Callable[..., Any]:
         """Tag the decorated method into a mutually exclusive group.
+
+        At most one member of a mutex group may fire. Violations
+        produce :class:`~saxargparse.MutexViolationEvent`, which
+        replaces the offending action's normal event — its handler
+        never runs.
+
+        Args:
+            name: Display name for error messages. Appears in the
+                violation message
+                (``'not allowed with argument --fast (mutually
+                exclusive group: "mode")'``). ``None`` gives
+                argparse-standard wording without the group suffix.
+            id: Short lookup key. Defaults to ``name``. At least one
+                of ``name`` / ``id`` is required.
+            required: When ``True``, at least one member must fire —
+                :class:`~saxargparse.MutexRequiredEvent` fires before
+                :class:`~saxargparse.EndEvent` otherwise.
+
+        Returns:
+            A decorator that attaches the mutex metadata to the
+            decorated method.
 
         See the class docstring for the full mechanism.
         """
@@ -548,11 +749,32 @@ class _MutexGroupNamespace:
             return m
         return deco
 
-    def begin(self, name=None, *, id=None, required=False):
+    def begin(
+        self,
+        name: str | None = None,
+        *,
+        id: str | None = None,
+        required: bool = False,
+    ) -> Callable[..., Any]:
         """Open a mutex bracket; subsequent methods join the group.
 
-        The decorated method is the **first member**. Use :meth:`end`
-        on the last member, or let the class boundary close it.
+        The decorated method is the **first member**. Every method
+        between ``begin`` and ``end`` joins without per-member tags.
+        The bracket auto-closes at the class boundary if no ``end()``
+        is placed.
+
+        Args:
+            name: Display name for error messages. ``None`` gives
+                argparse-standard wording without the group suffix.
+            id: Short lookup key. Defaults to ``name``. At least one
+                of ``name`` / ``id`` is required.
+            required: When ``True``, at least one member must fire.
+
+        Returns:
+            A decorator that opens the bracket on the decorated method.
+
+        Use :meth:`end` on the last member, or let the class boundary
+        close it.
         """
         spec = _MutexGroupSpec(name, id=id, required=required)
         def deco(target):
@@ -573,7 +795,7 @@ class _MutexGroupNamespace:
             return target
         return deco
 
-    def end(self):
+    def end(self) -> Callable[..., Any]:
         """Close the current mutex bracket.
 
         Placed on the **last member** of the group. ``end()`` on a
