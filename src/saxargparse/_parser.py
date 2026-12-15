@@ -443,7 +443,7 @@ class Parser:
                 "form and a second @argument for the value form."
             )
         chars = self.prefix_chars
-        if not args or len(args) == 1 and args[0][0] not in chars:
+        if not args or (len(args) == 1 and args[0][0] not in chars):
             if args and 'dest' in kwargs:
                 raise TypeError('dest supplied twice for positional, '
                                 'did you mean metavar?')
@@ -516,9 +516,9 @@ class Parser:
                     )
             bucket.append(action)
         for opt in action.option_strings:
-            if self._negative_number_matcher.match(opt):
-                if not self._has_negative_number_optionals:
-                    self._has_negative_number_optionals.append(True)
+            if (self._negative_number_matcher.match(opt)
+                and not self._has_negative_number_optionals):
+                self._has_negative_number_optionals.append(True)
         if group is None:
             key = '__options__' if action.option_strings else '__positionals__'
         else:
@@ -902,8 +902,16 @@ class Parser:
         if not help_actions and not version_actions:
             return None
 
+        # Subparser names (canonical + aliases). Stop the scan at the first
+        # subcommand so the child parser's own eager-help takes over.
+        sp = self._subparsers_action
+        subparser_names = set(sp._parsers) if sp is not None else None
+
         for token in args:
             if token == '--':
+                break
+
+            if subparser_names is not None and token in subparser_names:
                 break
 
             if token in help_actions:
@@ -912,6 +920,7 @@ class Parser:
                 a = version_actions[token]
                 return VersionRequestedEvent(a, a.version)
 
+            # bundled short flags: -vh, -hv, -vvh; stop at a value-taking option
             if (len(token) > 2
                     and token[0] in self.prefix_chars
                     and token[1] not in self.prefix_chars
@@ -923,12 +932,9 @@ class Parser:
                     if single in version_actions:
                         a = version_actions[single]
                         return VersionRequestedEvent(a, a.version)
-                    if single in self._option_string_actions:
-                        if any(a.nargs != 0
-                               for a in self._option_string_actions[single]):
-                            break            # rest is this option's value
-                    else:
-                        break                # unknown; normal parse reports it
+                    if (single not in self._option_string_actions
+                        or any(a.nargs != 0 for a in self._option_string_actions[single])):
+                        break
         return None
 
     # ---------------------------------------------------------------- parse
@@ -992,10 +998,7 @@ class Parser:
                         if ev.extras:
                             print(f'unrecognized: {ev.extras}')
         """
-        if args is None:
-            args = sys.argv[1:]
-        else:
-            args = list(args)
+        args = sys.argv[1:] if args is None else list(args)
 
         yield StartEvent(self)
 
@@ -1400,24 +1403,25 @@ class Parser:
         instance (mutated). The full mapping:
 
         - :class:`OptionEvent` / :class:`PositionalEvent` →
-          ``setattr(target, ev.action.dest, ev.values)``
-        - :class:`DefaultEvent` → ``setattr`` only if the attribute
-          is absent
+        ``setattr(target, ev.action.dest, ev.values)``
+        - :class:`DefaultEvent` → ``setattr`` only if the attribute is absent
         - :class:`SubparserStartEvent` → ``setattr(target, action.dest,
-          canonical_name)`` when ``dest`` is not ``SUPPRESS``
+        canonical_name)`` when ``dest`` is not ``SUPPRESS``
         - :class:`WarningEvent` → write to stderr
         - :class:`HelpRequestedEvent` / :class:`VersionRequestedEvent`
-          → print, then ``SystemExit(0)``
+        → print, then ``SystemExit(0)``
         - :class:`ErrorEvent` → raise :class:`ArgumentError`
         - ``EndEvent.extras`` non-empty → raise :class:`ArgumentError`
-          with argparse's "unrecognized arguments" message
-        - ``target.__post_init__()`` → called once at the end, if defined
+        with argparse's "unrecognized arguments" message
 
-        **The ``__post_init__`` call is the key difference from**
-        :meth:`parse_args`. Use ``parse_into`` when you want dataclass
-        validation to run after every attribute is set — the natural
-        place for "if verbose and not output: raise" checks that
-        argparse users typically implement in ``main()``.
+        .. note::
+
+        ``target.__post_init__()`` is **not** called by this method.
+        Dataclasses invoke it automatically during construction — with
+        default values, before any parsing happens. To validate parsed
+        values, inspect ``target`` after this method returns, or pass
+        an already-constructed target with values that need only
+        attribute assignment (not re-validation).
 
         Args:
             target: The destination. A class is instantiated
@@ -1441,8 +1445,6 @@ class Parser:
                 None,
                 f'unrecognized arguments: {" ".join(extras)}',
             )
-        if hasattr(target, '__post_init__'):
-            target.__post_init__()
         return target
 
     def parse_args(self, args=None, namespace=None):

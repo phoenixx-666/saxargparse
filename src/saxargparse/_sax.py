@@ -834,12 +834,30 @@ def _collect_action_methods(cls):
     version is dropped from the result. Then the collected classes are
     reversed, giving base-first order for rendering.
 
-    The result:
-    - Contains exactly one entry per decorated method name.
-    - Has base-class methods before subclass methods (so ``--help``
-      shows them in that order).
-    - Preserves declaration order within each class (via ``vars()``).
+    Raises:
+        ValueError: If a plain (non-decorated) method shadows a
+            decorated method from a base class. Re-decorate the
+            override or rename it.
     """
+    # --- Detect plain overrides of decorated methods ----------------------
+    mro = cls.__mro__
+    for i, less_derived in enumerate(mro):
+        for name, value in vars(less_derived).items():
+            if not isinstance(value, _ActionMethod):
+                continue
+            for more_derived in mro[:i]:
+                if name in vars(more_derived):
+                    more_value = vars(more_derived)[name]
+                    if not isinstance(more_value, _ActionMethod):
+                        raise ValueError(
+                            f'{more_derived.__qualname__}.{name} overrides '
+                            f'the decorated method '
+                            f'{less_derived.__qualname__}.{name} without '
+                            f're-decorating. Re-apply the decorator or '
+                            f'rename the method.'
+                        )
+
+    # --- Normal collection ------------------------------------------------
     seen_names: set[str] = set()
     per_class: list[list[_ActionMethod]] = []
     for base in cls.__mro__:
@@ -1300,16 +1318,17 @@ class SAXParser:
     def main(self, argv=None) -> int:
         """Parse and return an exit code — convenient for ``__main__``.
 
-        Wraps :meth:`parse` in a try/except for ``SystemExit``,
-        returning the code as an integer. Runs
-        ``sink.__post_init__()`` at the end if the sink defines one.
+        Wraps :meth:`parse` in a try/except for ``SystemExit``, returning
+        the code as an integer.
 
-        Use this in ``if __name__ == '__main__':`` blocks:
+        .. note::
 
-        ```python
-        if __name__ == '__main__':
-            raise SystemExit(CLI().main())
-        ```
+        This method does **not** call ``sink.__post_init__()``.
+        ``__post_init__`` is a dataclass protocol invoked automatically
+        during construction — calling it again here would double-run
+        construction-time validation. For post-parse validation,
+        override :meth:`on_end` (which fires during ``parse()``) or
+        inspect ``self.sink`` after this method returns.
 
         Args:
             argv: Argument list. Defaults to ``sys.argv[1:]``.
@@ -1317,7 +1336,8 @@ class SAXParser:
         Returns:
             An integer exit code. ``0`` for success, the ``SystemExit``
             code for explicit exits (help, version, user hooks), ``1``
-            for a string-only ``SystemExit`` message.
+            for a string-only ``SystemExit`` message (with the message
+            printed to stderr).
         """
         try:
             self.parse(argv)
@@ -1327,9 +1347,8 @@ class SAXParser:
                 return 0
             if isinstance(code, int):
                 return code
+            sys.stderr.write(f'{code}\n')
             return 1
-        if hasattr(self.sink, '__post_init__'):
-            self.sink.__post_init__()
         return 0
 
     def format_help(self) -> str:

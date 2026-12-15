@@ -5,7 +5,7 @@ from ._constants import (
 )
 from ._action import Action, HelpAction, VersionAction, make_action
 from ._events import (
-    StartEvent, OptionEvent, PositionalEvent, DefaultEvent,
+    Event, StartEvent, OptionEvent, PositionalEvent, DefaultEvent,
     HelpRequestedEvent, VersionRequestedEvent,
     ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
     InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
@@ -25,7 +25,7 @@ __all__ = [
     'HelpRequestedEvent', 'VersionRequestedEvent', 'ErrorEvent',
     'AmbiguousOptionEvent', 'WrongArgCountEvent',
     'EndEvent', 'Event',
-    'Parser', 'SAXParser', 'ArgumentParser' 'argument', 'help', 'version',
+    'Parser', 'SAXParser', 'ArgumentParser', 'argument', 'help', 'version',
     'ArgGroup', 'MutexGroup',
     'MutexViolationEvent', 'MutexRequiredEvent',
     'InvalidValueEvent', 'DuplicateEvent', 'NoMatchEvent', 'AtFileErrorEvent',
