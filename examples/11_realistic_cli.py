@@ -15,7 +15,7 @@ class HeadConfig:
     lines: int = 10
     verbose: bool = False
 
-    def __post_init__(self):
+    def validate(self):
         if self.lines <= 0:
             raise ValueError('--lines must be positive')
 
@@ -34,6 +34,7 @@ if __name__ == '__main__':
                  ['-v', '-n', '0', 'a.txt']):
         try:
             cfg = build_parser().parse_into(HeadConfig, argv)
+            cfg.validate()
             print(f'{argv!r:30} → {cfg}')
         except Exception as e:
             print(f'{argv!r:30} → {type(e).__name__}: {e}')

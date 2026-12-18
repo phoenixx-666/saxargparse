@@ -1,4 +1,4 @@
-"""Fill a dataclass directly; no SAXHandler involved."""
+"""Fill a dataclass directly; no SAXParser involved."""
 from dataclasses import dataclass, field
 
 from saxargparse import Parser
@@ -10,7 +10,7 @@ class Config:
     verbose: bool = False
     output: str | None = None
 
-    def __post_init__(self):
+    def validate(self):
         if self.verbose and not self.output:
             raise ValueError('--verbose requires --output')
 
@@ -27,6 +27,7 @@ if __name__ == '__main__':
     ):
         try:
             cfg = p.parse_into(Config, argv)
+            cfg.validate()
             print(f'{argv!r:45} → {cfg}')
         except ValueError as e:
-            print(f'{argv!r:45} → post_init: {e}')
+            print(f'{argv!r:45} → validate: {e}')
