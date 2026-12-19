@@ -2,8 +2,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/saxargparse.svg)](https://pypi.org/project/saxargparse/)
 [![Python versions](https://img.shields.io/pypi/pyversions/saxargparse.svg)](https://pypi.org/project/saxargparse/)
-[![License](https://img.shields.io/badge/license-MIT%20AND%20PSF--2.0-blue.svg)](LICENSE)
-[![Documentation](https://img.shields.io/badge/docs-saxargparse.readthedocs.io-blue.svg)](https://saxargparse.readthedocs.io/)
+[![License](https://img.shields.io/badge/license-MIT%20AND%20PSF--2.0-blue.svg)](https://github.com/phoenixx-666/saxargparse/blob/master/LICENSE)
 
 **SAX-style event-driven command line argument parsing for Python.**
 
@@ -18,21 +17,19 @@ visitor classes — that's the shape.
 
 **What it's good at:**
 
-**What it's good at:**
-
 - **The event-driven model is fully flexible.** Each event fires its handler at the moment it's parsed — strict argv order, once per occurrence — and the handler can do anything at that moment: `open()` a file, apply a transform, log an entry, compose with prior state. Nothing collapses to a final `Namespace` unless you ask for it, so sequence-sensitive CLIs — build tools, config scripts, pipelines — work out of the box.
 
 - **Each argument is a method.** `@argument('name') def _name(self, ev)` is the handler for that argument. Test it directly with `CLI().parse(['world'])` — no namespace to inspect, no subprocess to capture, no `sys.argv` patching.
 
 - **`--help` is a return value.** `format_help()` returns the help text as a string. Print it, log it, serve it, or assert on it in a test — no `SystemExit` to catch.
 
-- **Errors are events.** Every parse-time failure fires a typed event you can inspect. Default behavior still raises `ArgumentError`, matching argparse; override one hook and the parse continues past the offending token.
+- **Errors are events.** Every parse-time failure fires a typed event you can inspect. By default a failure raises `ArgumentError` (where argparse would print an error and exit with status 2); override one hook and the parse continues past the offending token.
 
 - **Subparsers are nested classes.** `git commit` / `git push` are `class Commit(SAXParser)` / `class Push(SAXParser)` inside `class Git(SAXParser)`. Each subcommand is a full CLI — parsable standalone, subclassable, testable in isolation.
 
 - **One option, several handlers.** Two methods may share `--color` when their `nargs` differ; dispatch picks the longest match. The "flag or value" pattern needs no `const=` workaround.
 
-- **Gradual migration.** `from saxargparse import ArgumentParser` is a facade over `Parser` for code switching from argparse. Common idioms work; the ones deliberately removed — `append`, `count`, `const`, `parents=` — fail with a message naming the saxargparse replacement.
+- **Gradual migration.** `from saxargparse import ArgumentParser` is a facade over `Parser` for code switching from argparse. Plain `add_argument` calls (`nargs=`, `type=`, `default=`, `choices=`, `help=` …) work unchanged. A few common idioms are deliberately removed — `action=` (including `store_true`; use `flag=True`), `const=`, `parents=` — and fail with a message naming the saxargparse replacement.
 
 Classic argparse behavior is still available when you want it:
 `Parser.parse_args()` returns a `Namespace`. It's one consumer of the
@@ -76,11 +73,11 @@ $ python greet.py --help
 usage: greet [-h] [-v] name
 
 positional arguments:
-  name                   who to greet
+  name           who to greet
 
 options:
-  -h, --help             show this help message and exit
-  -v, --verbose          verbose output
+  -h, --help     show this help message and exit
+  -v, --verbose  verbose output
 ```
 
 Three things stand out compared to argparse:
@@ -97,7 +94,7 @@ Three things stand out compared to argparse:
 
 ```python
 from dataclasses import dataclass, field
-from saxargparse import Parser, Namespace
+from saxargparse import Parser
 
 @dataclass
 class Config:
@@ -295,11 +292,17 @@ $ mycli --bad-flag --help
 
 Disable with `EAGER_HELP = False` on the class.
 
+Help and version are found by a pre-scan of `argv` before the ordered parse, so they take priority over *every* other problem — including ones argparse would hit first because it processes tokens strictly left to right. For example, `--port abc --help` (invalid value), `--out --help` (an option that would consume `--help` as its value) and `nope --help` (unknown subcommand; the parent's help is shown) all print help here, where argparse reports an error. The scan stops at `--` and at the first subcommand name, which hands the rest of `argv` to that subcommand's own pre-scan.
+
 ### Error hooks
 
 Every parse-time failure is an event with its own hook, all defaulting to `on_error` (which raises):
 
 ```python
+import sys
+
+from saxargparse import SAXParser
+
 class CLI(SAXParser):
     def on_invalid_value(self, ev):
         self.errors = getattr(self, 'errors', []) + [ev.message]
@@ -406,6 +409,10 @@ Everything from argparse that saxargparse intentionally removes raises a **loud,
 One behavioural difference from argparse: parse errors raise `ArgumentError` instead of calling `sys.exit(2)`. Wrap in `try / except ArgumentError` for the old behavior:
 
 ```python
+import sys
+
+from saxargparse import ArgumentError
+
 try:
     ns = p.parse_args(argv)
 except ArgumentError as exc:
@@ -442,14 +449,6 @@ except ArgumentError as exc:
 - **`action='append'` / `'count'` / `'store_const'` / `'extend'`** — express as handler bodies or multi-handler patterns.
 - **`FileType`, `BooleanOptionalAction`** — not exported.
 
-## Documentation
-
-Full reference, quickstart, and per-feature guides:
-
-**<https://saxargparse.readthedocs.io/>**
-
-The reference covers every public class, method, event, and decorator with examples and complete attribute tables.
-
 ## Design notes
 
 A few choices that differ from argparse, and why:
@@ -459,7 +458,7 @@ A few choices that differ from argparse, and why:
 - **Per-action granularity over per-value.** `nargs='+'` produces one event with `values=[...]`, not N events. This matches how argparse's `Action.__call__` receives a list and how multi-value options are naturally consumed.
 - **Errors are events.** Every parse-time failure fires an event a handler can inspect, override, or continue past. argparse's `parse_args` raises immediately; `SAXParser.parse()` does too *by default*, but every error is granularly recoverable.
 - **Subparsers via class nesting.** No factory functions, no `_UNRECOGNIZED_ARGS_ATTR` plumbing, no shared-namespace surprises. A child handler reaches parent state via `self.parent.verbose` — typed, IDE-navigable, tested in isolation.
-- **Migration is a first-class concern.** The `ArgumentParser` facade catches the ~70% of argparse codebases that map cleanly, and fails loudly on the ~30% that don't.
+- **Migration is a first-class concern.** The `ArgumentParser` facade covers the part of argparse that maps cleanly, and fails loudly — with a message naming the replacement — on everything else.
 
 ## Requirements
 
@@ -469,10 +468,10 @@ Python 3.11+ required. No runtime dependencies — stdlib only.
 
 **MIT AND PSF-2.0.** Dual-licensed, split by origin:
 
-- **Original code** — the `SAXParser` and `Parser` classes, the event model, the declarative decorator surface, the argparse-compat facade, tests, examples, and documentation — is under the **MIT License**. See [`LICENSE`](LICENSE).
-- **Code derived from CPython's `Lib/argparse.py`** — `_recognizer.py`, `_formatter.py`, and `_constants.py` — is under the **Python Software Foundation License Version 2**. See [`LICENSE-PSF`](LICENSE-PSF).
+- **Original code** — the `SAXParser` and `Parser` classes, the event model, the declarative decorator surface, the argparse-compat facade, tests, examples, and documentation — is under the **MIT License**. See [`LICENSE`](https://github.com/phoenixx-666/saxargparse/blob/master/LICENSE).
+- **Code derived from CPython's `Lib/argparse.py`** — `_recognizer.py`, `_formatter.py`, and `_constants.py` — is under the **Python Software Foundation License Version 2**. See [`LICENSE-PSF`](https://github.com/phoenixx-666/saxargparse/blob/master/LICENSE-PSF).
 
-[`NOTICE`](NOTICE) documents the split and the adaptations made to the copied code. Both licenses are permissive; downstream users must comply with the terms of the license that covers each file. The SPDX expression for the whole distribution is `MIT AND PSF-2.0`.
+[`NOTICE`](https://github.com/phoenixx-666/saxargparse/blob/master/NOTICE) documents the split and the adaptations made to the copied code. Both licenses are permissive; downstream users must comply with the terms of the license that covers each file. The SPDX expression for the whole distribution is `MIT AND PSF-2.0`.
 
 If you use `saxargparse` in your own project, comply with MIT for the original code and retain the PSF copyright notice for the copied portions — that's it. No copyleft, no downstream restrictions.
 
@@ -481,18 +480,14 @@ If you use `saxargparse` in your own project, comply with MIT for the original c
 ```bash
 git clone https://github.com/phoenixx-666/saxargparse
 cd saxargparse
-pip install -e ".[dev,docs]"
+pip install -e ".[dev]"
 
 # tests
 ./run-tests.sh               # plain pytest
 ./run-tests.sh c             # pytest + coverage + htmlcov/
 
 # examples — runs all, reports failures at the end
-./scripts/run-examples.sh
-
-# docs
-mkdocs serve          # live preview at http://127.0.0.1:8000/
-mkdocs build --strict # what RTD runs
+./run-examples.sh
 ```
 
 Contributions welcome. Bug reports and feature requests via [GitHub Issues](https://github.com/phoenixx-666/saxargparse/issues).

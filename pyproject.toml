@@ -17,9 +17,6 @@ requires-python = ">=3.11"
 authors = [
     { name = "phoenixx-666", email = "phoenixx-616@protonmail.com" },
 ]
-maintainers = [
-    { name = "phoenixx-666", email = "phoenixx-616@protonmail.com" },
-]
 
 keywords = [
     "argparse",
@@ -84,7 +81,9 @@ include = [
     ".readthedocs.yaml",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md",
+    "LICENSE-PSF",
+    "NOTICE",
+    # "CHANGELOG.md",
 ]
 
 # -----------------------------------------------------------------------------
@@ -109,8 +108,7 @@ select = [
     "RUF", # ruff-specific
 ]
 ignore = [
-    "E501",  # line length handled by formatter
-    "N802",  # on_option/on_end etc. is fine despite mixed case? (actually keep)
+    "E501",  # line length is not enforced
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -119,15 +117,12 @@ ignore = [
 "src/saxargparse/_formatter.py" = ["E", "W", "F", "I", "N", "UP", "B", "C4", "SIM", "RUF"]
 "tests/test_recognizer.py" = ["N", "B"]
 
-[tool.ruff.format]
-quote-style = "single"
-indent-style = "space"
-
 # -----------------------------------------------------------------------------
 # mypy
 # -----------------------------------------------------------------------------
 [tool.mypy]
 python_version = "3.11"
+files = ["src"]
 strict = true
 warn_unused_ignores = true
 warn_redundant_casts = true
@@ -136,15 +131,9 @@ show_error_codes = true
 pretty = true
 
 [[tool.mypy.overrides]]
-# copied recognizer: no annotations, disable strict there only
-module = "saxargparse._recognizer"
+# copied verbatim from CPython: no annotations, disable checking there only
+module = ["saxargparse._recognizer", "saxargparse._formatter"]
 ignore_errors = true
-
-[[tool.mypy.overrides]]
-# tests and examples get relaxed checks
-module = ["tests.*", "examples.*"]
-disallow_untyped_defs = false
-disallow_incomplete_defs = false
 
 # -----------------------------------------------------------------------------
 # pytest
@@ -167,7 +156,8 @@ filterwarnings = [
 source = ["saxargparse"]
 branch = true
 omit = [
-    "src/saxargparse/_recognizer.py",   # copied; covered indirectly
+    "src/saxargparse/_recognizer.py",   # copied from CPython; covered indirectly
+    "src/saxargparse/_formatter.py",    # copied from CPython; covered indirectly
 ]
 
 [tool.coverage.report]
