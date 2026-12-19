@@ -1011,8 +1011,8 @@ class Parser:
                 iteration doesn't mutate the caller's list.
 
         Yields:
-            Every event type in the ``saxargparse._events.Event``
-            union.
+            Instances of :class:`~saxargparse.Event` subclasses, in
+            ``argv`` order.
 
         Example:
             Fold into a dict instead of a ``Namespace``::

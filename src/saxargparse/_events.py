@@ -4,7 +4,7 @@
 ``Parser.iter_events()`` yields these in strict ``argv`` order. A
 ``SAXParser`` consumes them and dispatches each to a hook or method
 body; direct consumers iterate the stream themselves and ``match`` on
-type.
+type. Every event is an instance of :class:`Event`.
 
 **Stream contract**
 
@@ -50,11 +50,41 @@ from typing import Any
 from ._action import Action, HelpAction, VersionAction
 
 # ---------------------------------------------------------------------------
+# Base class
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True, slots=True)
+class Event:
+    """Base class of every event in the stream.
+
+    Use it for annotations and ``isinstance`` checks when writing a
+    generic consumer; match on the concrete subclasses for the details::
+
+        def log(self, ev: Event) -> None:
+            match ev:
+                case OptionEvent(action, opt, values):
+                    print(f'option {opt} = {values}')
+                case EndEvent(extras) if extras:
+                    print(f'unrecognized: {extras}')
+
+    The hierarchy is open, so a type checker cannot verify that a
+    ``match`` or ``isinstance`` chain covers every subclass. End such a
+    chain with a fallback that raises, or ignores unknown events on
+    purpose.
+
+    The class has no fields and is not meant to be instantiated
+    directly. It is a frozen, slotted dataclass so that its subclasses
+    stay frozen and ``__dict__``-free: a plain base class would give
+    every event instance a ``__dict__`` again.
+    """
+
+
+# ---------------------------------------------------------------------------
 # Lifecycle
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True, slots=True)
-class StartEvent:
+class StartEvent(Event):
     """First event of the stream.
 
     Fires once, before any :class:`OptionEvent` or
@@ -73,7 +103,7 @@ class StartEvent:
 
 
 @dataclass(frozen=True, slots=True)
-class EndEvent:
+class EndEvent(Event):
     """Last event of the stream.
 
     Fires once, after all action events, defaults, and required checks.
@@ -96,7 +126,7 @@ class EndEvent:
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True, slots=True)
-class OptionEvent:
+class OptionEvent(Event):
     """A declared option fired.
 
     One event per option occurrence. ``-vvv`` produces three
@@ -124,7 +154,7 @@ class OptionEvent:
 
 
 @dataclass(frozen=True, slots=True)
-class PositionalEvent:
+class PositionalEvent(Event):
     """A positional captured its span.
 
     Fires once per positional action, after its tokens have been
@@ -146,7 +176,7 @@ class PositionalEvent:
 
 
 @dataclass(frozen=True, slots=True)
-class DefaultEvent:
+class DefaultEvent(Event):
     """A default applied for an action not seen in ``argv``.
 
     Fires **once per unseen action** with a non-``SUPPRESS`` default,
@@ -172,7 +202,7 @@ class DefaultEvent:
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True, slots=True)
-class HelpRequestedEvent:
+class HelpRequestedEvent(Event):
     """``-h`` / ``--help`` fired.
 
     With eager help (default), this short-circuits the stream: no
@@ -191,7 +221,7 @@ class HelpRequestedEvent:
 
 
 @dataclass(frozen=True, slots=True)
-class VersionRequestedEvent:
+class VersionRequestedEvent(Event):
     """``--version`` fired.
 
     Same eager short-circuit as :class:`HelpRequestedEvent`: the stream
@@ -217,7 +247,7 @@ class VersionRequestedEvent:
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True, slots=True)
-class SubparserStartEvent:
+class SubparserStartEvent(Event):
     """A subcommand fired, before the child's :class:`StartEvent`.
 
     ``SAXParser`` writes ``canonical_name`` to the parent's ``dest``
@@ -244,7 +274,7 @@ class SubparserStartEvent:
 
 
 @dataclass(frozen=True, slots=True)
-class SubparserEndEvent:
+class SubparserEndEvent(Event):
     """A subcommand completed, after the child's :class:`EndEvent`.
 
     ``SAXParser`` pops the child handler off the dispatch stack first,
@@ -273,7 +303,7 @@ class SubparserEndEvent:
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True, slots=True)
-class ErrorEvent:
+class ErrorEvent(Event):
     """Base class for every parse-time error.
 
     Not yielded directly — subclass instances are. Each subclass
@@ -483,7 +513,7 @@ class MutexRequiredEvent(RequiredMissingEvent):
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True, slots=True)
-class WarningEvent:
+class WarningEvent(Event):
     """A ``deprecated=True`` action fired for the first time.
 
     **Not** an :class:`ErrorEvent` — dispatches to
@@ -504,7 +534,7 @@ class WarningEvent:
 
 
 @dataclass(frozen=True, slots=True)
-class UnknownOptionEvent:
+class UnknownOptionEvent(Event):
     """An unrecognized option-like token was seen.
 
     **Not** an :class:`ErrorEvent`. The token still goes into
@@ -525,7 +555,7 @@ class UnknownOptionEvent:
 
 
 @dataclass(frozen=True, slots=True)
-class UnknownPositionalEvent:
+class UnknownPositionalEvent(Event):
     """An extra positional token was seen beyond what declared positionals consumed.
 
     **Not** an :class:`ErrorEvent`. The token goes into
@@ -536,29 +566,3 @@ class UnknownPositionalEvent:
         token: The unrecognized token as typed.
     """
     token: str
-
-
-# ---------------------------------------------------------------------------
-# Union type
-# ---------------------------------------------------------------------------
-
-#: Every event type the parser can yield. Useful for type hints when
-#: writing a generic event consumer::
-#:
-#:     def log(self, ev: Event) -> None:
-#:         match ev:
-#:             case OptionEvent(action, opt, values):
-#:                 print(f'option {opt} = {values}')
-#:             case EndEvent(extras) if extras:
-#:                 print(f'unrecognized: {extras}')
-Event = (
-    StartEvent | OptionEvent | PositionalEvent | DefaultEvent
-    | HelpRequestedEvent | VersionRequestedEvent
-    | SubparserStartEvent | SubparserEndEvent
-    | ErrorEvent | AmbiguousOptionEvent | WrongArgCountEvent
-    | InvalidValueEvent | DuplicateEvent | NoMatchEvent | AtFileErrorEvent
-    | SubparserUnknownEvent
-    | RequiredMissingEvent | MutexViolationEvent | MutexRequiredEvent
-    | WarningEvent | UnknownOptionEvent | UnknownPositionalEvent
-    | EndEvent
-)
