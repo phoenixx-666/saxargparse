@@ -28,9 +28,10 @@ different event, exit by default). Every other kind of action is a
 plain :class:`Action` with different ``kwargs``.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from gettext import gettext as _
-from typing import Any, Callable
+from typing import Any
 
 from ._constants import SUPPRESS
 from ._recognizer import _nargs_bounds

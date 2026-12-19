@@ -115,8 +115,8 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 # recognizer and formatter are copied verbatim from CPython; do not reformat
-"src/saxargparse/_recognizer.py" = ["E", "W", "F", "N", "UP", "B"]
-"src/saxargparse/_formatter.py" = ["E", "W", "F", "N", "UP", "B"]
+"src/saxargparse/_recognizer.py" = ["E", "W", "F", "I", "N", "UP", "B", "C4", "SIM", "RUF"]
+"src/saxargparse/_formatter.py" = ["E", "W", "F", "I", "N", "UP", "B", "C4", "SIM", "RUF"]
 "tests/test_recognizer.py" = ["N", "B"]
 
 [tool.ruff.format]

@@ -55,24 +55,38 @@ namespace class's docstring for the three usage modes.
 """
 
 import sys
-from typing import Any
 from collections.abc import Callable
+from typing import Any
 
 from ._action import Action, HelpAction, VersionAction
 from ._constants import SUPPRESS, ArgumentError
 from ._events import (
-    StartEvent, OptionEvent, PositionalEvent, DefaultEvent,
-    HelpRequestedEvent, VersionRequestedEvent,
-    SubparserStartEvent, SubparserEndEvent,
-    ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
-    InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
-    SubparserUnknownEvent, RequiredMissingEvent,
-    MutexViolationEvent, MutexRequiredEvent,
-    WarningEvent, UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
+    AmbiguousOptionEvent,
+    AtFileErrorEvent,
+    DefaultEvent,
+    DuplicateEvent,
+    EndEvent,
+    ErrorEvent,
+    HelpRequestedEvent,
+    InvalidValueEvent,
+    MutexRequiredEvent,
+    MutexViolationEvent,
+    NoMatchEvent,
+    OptionEvent,
+    PositionalEvent,
+    RequiredMissingEvent,
+    StartEvent,
+    SubparserEndEvent,
+    SubparserStartEvent,
+    SubparserUnknownEvent,
+    UnknownOptionEvent,
+    UnknownPositionalEvent,
+    VersionRequestedEvent,
+    WarningEvent,
+    WrongArgCountEvent,
 )
 from ._formatter import HelpFormatter
-from ._parser import Parser, SubParsersAction
-
+from ._parser import Parser
 
 #: Ordered list of ``(error_event_class, hook_name)`` — dispatch tries
 #: each in turn, falling through to ``on_error`` when none match.
@@ -1008,8 +1022,8 @@ class SAXParser:
             self.sink = self
         self._parser: Parser | None = None
         self._action_methods: dict[Action, object] = {}
-        self._subhandlers: dict[str, 'SAXParser'] = {}
-        self._stack: list['SAXParser'] = [self]
+        self._subhandlers: dict[str, SAXParser] = {}
+        self._stack: list[SAXParser] = [self]
 
     # ---- lifecycle hooks --------------------------------------------------
     def on_start(self, ev: StartEvent) -> None:

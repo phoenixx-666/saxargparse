@@ -25,30 +25,52 @@ PSF-2.0 — see ``NOTICE``. The event-driven architecture in
 original.
 """
 
-from dataclasses import dataclass, field
 import re
 import sys
+from dataclasses import dataclass, field
 
-from ._constants import (
-    SUPPRESS, OPTIONAL, ZERO_OR_MORE, ONE_OR_MORE, PARSER, REMAINDER,
-    ArgumentError, Namespace, _prog_name, _get_action_name,
-)
 from ._action import Action, HelpAction, VersionAction, make_action
+from ._constants import (
+    PARSER,
+    REMAINDER,
+    SUPPRESS,
+    ArgumentError,
+    Namespace,
+    _get_action_name,
+    _prog_name,
+)
 from ._events import (
-    StartEvent, OptionEvent, PositionalEvent, DefaultEvent,
-    HelpRequestedEvent, VersionRequestedEvent,
-    SubparserStartEvent, SubparserEndEvent,
-    ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
-    InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
-    SubparserUnknownEvent, RequiredMissingEvent,
-    MutexViolationEvent, MutexRequiredEvent,
+    AmbiguousOptionEvent,
+    AtFileErrorEvent,
+    DefaultEvent,
+    DuplicateEvent,
+    EndEvent,
+    ErrorEvent,
+    HelpRequestedEvent,
+    InvalidValueEvent,
+    MutexRequiredEvent,
+    MutexViolationEvent,
+    NoMatchEvent,
+    OptionEvent,
+    PositionalEvent,
+    RequiredMissingEvent,
+    StartEvent,
+    SubparserEndEvent,
+    SubparserStartEvent,
+    SubparserUnknownEvent,
+    UnknownOptionEvent,
+    UnknownPositionalEvent,
+    VersionRequestedEvent,
     WarningEvent,
-    UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
+    WrongArgCountEvent,
 )
 from ._formatter import HelpFormatter
 from ._recognizer import (
-    _nargs_bounds, get_values, match_argument, match_arguments_partial,
+    _nargs_bounds,
     get_value,
+    get_values,
+    match_argument,
+    match_arguments_partial,
 )
 
 
@@ -166,7 +188,7 @@ class SubParsersAction(Action):
         def __init__(self, name, aliases, help):
             metavar = name
             if aliases:
-                metavar += ' (%s)' % ', '.join(aliases)
+                metavar += f' ({", ".join(aliases)})'
             super().__init__(
                 option_strings=[],
                 dest=name,
@@ -195,7 +217,7 @@ class SubParsersAction(Action):
                 subcommand names when ``None``.
             help: Help text for the subparser group line itself.
         """
-        self._parsers: dict[str, 'Parser'] = {}
+        self._parsers: dict[str, Parser] = {}
         self._canonical_of: dict[str, str] = {}
         self._canonical_names: list[str] = []
         self._explicit_metavar = metavar
@@ -251,7 +273,7 @@ class SubParsersAction(Action):
             self._subactions.append(
                 self._ChoicesPseudoAction(name, aliases, help))
         if self._explicit_metavar is None:
-            self.metavar = '{%s}' % ','.join(self._canonical_names)
+            self.metavar = f'{{{",".join(self._canonical_names)}}}'
 
     def _get_subactions(self):
         """Return pseudo-actions for help rendering.
@@ -719,12 +741,15 @@ class Parser:
             for s in option_strings:
                 if len(s) <= 2:
                     if priority < 1:
-                        dest = s.lstrip(chars); priority = 1
+                        dest = s.lstrip(chars)
+                        priority = 1
                 elif s[1] not in chars:
                     if priority < 2:
-                        dest = s.lstrip(chars); priority = 2
+                        dest = s.lstrip(chars)
+                        priority = 2
                 else:
-                    dest = s.lstrip(chars); break
+                    dest = s.lstrip(chars)
+                    break
             if not dest:
                 raise TypeError(f'dest= is required for options like '
                                 f'{repr(option_strings)[1:-1]}')
@@ -766,9 +791,9 @@ class Parser:
         option_tuples = self._get_option_tuples(arg_string)
         if option_tuples:
             return option_tuples
-        if self._negative_number_matcher.match(arg_string):
-            if not self._has_negative_number_optionals:
-                return None
+        if (self._negative_number_matcher.match(arg_string)
+                and not self._has_negative_number_optionals):
+            return None
         if ' ' in arg_string:
             return None
         return [(None, arg_string, None, None)]
@@ -832,7 +857,8 @@ class Parser:
         new = []
         for s in arg_strings:
             if not s or s[0] not in self.fromfile_prefix_chars:
-                new.append(s); continue
+                new.append(s)
+                continue
             try:
                 with open(s[1:], encoding=sys.getfilesystemencoding(),
                           errors=sys.getfilesystemencodeerrors()) as f:
@@ -841,7 +867,7 @@ class Parser:
                         inner.extend(self.convert_arg_line_to_args(line))
                     new.extend(self._read_args_from_files(inner))
             except OSError as err:
-                raise ArgumentError(None, str(err))
+                raise ArgumentError(None, str(err)) from err
         return new
 
     def convert_arg_line_to_args(self, arg_line):
@@ -1020,9 +1046,11 @@ class Parser:
         while i < len(args):
             s = args[i]
             if s == '--':
-                parts.append('-'); i += 1
+                parts.append('-')
+                i += 1
                 while i < len(args):
-                    parts.append('A'); i += 1
+                    parts.append('A')
+                    i += 1
                 break
             opt = self._parse_optional(s)
             if opt is None:
@@ -1061,9 +1089,11 @@ class Parser:
             given) or a :class:`PositionalEvent`.
             """
             if isinstance(action, HelpAction):
-                yield HelpRequestedEvent(action); return
+                yield HelpRequestedEvent(action)
+                return
             if isinstance(action, VersionAction):
-                yield VersionRequestedEvent(action, action.version); return
+                yield VersionRequestedEvent(action, action.version)
+                return
             if action.single and action in seen_actions:
                 yield DuplicateEvent(action, 'may only be given once')
                 return
@@ -1158,7 +1188,8 @@ class Parser:
                                 if not explicit:
                                     sep = explicit = None
                                 elif explicit[0] == '=':
-                                    sep = '='; explicit = explicit[1:]
+                                    sep = '='
+                                    explicit = explicit[1:]
                                 else:
                                     sep = ''
                             else:
@@ -1191,14 +1222,15 @@ class Parser:
                     try:
                         values = get_values(a, raw)
                     except ArgumentError as err:
-                        yield InvalidValueEvent(a, err.message); return start
+                        yield InvalidValueEvent(a, err.message)
+                        return start
                     if values is not SUPPRESS:
                         yield from fire(a, values, opt)
                 return start if explicit is None else start + 1
 
             # multi-handler: longest match, ties → source order
             best = None
-            for order, (action, opt_string, sep, explicit) in enumerate(tuples):
+            for order, (action, opt_string, _sep, explicit) in enumerate(tuples):
                 if action is None:
                     continue
                 if explicit is not None:
@@ -1300,14 +1332,15 @@ class Parser:
             Returns the index of the next unconsumed token.
             """
             counts = match_arguments_partial(positionals, pattern[start:])
-            for action, n in zip(positionals, counts):
+            # counts may be shorter than positionals (only a prefix matched)
+            for action, n in zip(positionals, counts, strict=False):
                 raw = args[start:start + n]
                 if action.nargs == PARSER:
                     if pattern[start] == '-':
                         raw.remove('--')
-                elif action.nargs != REMAINDER:
-                    if pattern.find('-', start, start + n) >= 0:
-                        raw.remove('--')
+                elif (action.nargs != REMAINDER
+                        and pattern.find('-', start, start + n) >= 0):
+                    raw.remove('--')
                 start += n
                 if isinstance(action, SubParsersAction):
                     yield from fire_subparser(action, raw)
@@ -1315,7 +1348,8 @@ class Parser:
                 try:
                     values = get_values(action, raw)
                 except ArgumentError as err:
-                    yield InvalidValueEvent(action, err.message); return start
+                    yield InvalidValueEvent(action, err.message)
+                    return start
                 if values is not SUPPRESS:
                     yield from fire(action, values)
             positionals[:] = positionals[len(counts):]
@@ -1330,7 +1364,8 @@ class Parser:
             if start != nxt:
                 end = yield from consume_positionals(start)
                 if end > start:
-                    start = end; continue
+                    start = end
+                    continue
                 start = end
             if start not in option_indices:
                 strings = args[start:nxt]

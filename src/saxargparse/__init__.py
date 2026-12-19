@@ -14,25 +14,50 @@ on — that your code can handle as they arrive. It is organised in layers:
 * :class:`ArgumentParser` — an argparse-flavoured facade over
   :class:`Parser`. See its docstring for where it differs from argparse.
 """
-from ._constants import (
-    SUPPRESS, OPTIONAL, ZERO_OR_MORE, ONE_OR_MORE, PARSER, REMAINDER,
-    ArgumentError, ArgumentTypeError, Namespace,
-)
 from ._action import Action, HelpAction, VersionAction, make_action
-from ._events import (
-    Event, StartEvent, OptionEvent, PositionalEvent, DefaultEvent,
-    HelpRequestedEvent, VersionRequestedEvent,
-    ErrorEvent, AmbiguousOptionEvent, WrongArgCountEvent,
-    InvalidValueEvent, DuplicateEvent, NoMatchEvent, AtFileErrorEvent,
-    RequiredMissingEvent, MutexViolationEvent, MutexRequiredEvent, WarningEvent,
-    SubparserStartEvent, SubparserEndEvent, SubparserUnknownEvent,
-    UnknownOptionEvent, UnknownPositionalEvent, EndEvent,
-)
-from ._parser import Parser, ArgGroup, MutexGroup, SubParsersAction
-from ._sax import SAXParser, argument, help, version, arg_group, mutex_group
 from ._compat import ArgumentParser
+from ._constants import (
+    ONE_OR_MORE,
+    OPTIONAL,
+    PARSER,
+    REMAINDER,
+    SUPPRESS,
+    ZERO_OR_MORE,
+    ArgumentError,
+    ArgumentTypeError,
+    Namespace,
+)
+from ._events import (
+    AmbiguousOptionEvent,
+    AtFileErrorEvent,
+    DefaultEvent,
+    DuplicateEvent,
+    EndEvent,
+    ErrorEvent,
+    Event,
+    HelpRequestedEvent,
+    InvalidValueEvent,
+    MutexRequiredEvent,
+    MutexViolationEvent,
+    NoMatchEvent,
+    OptionEvent,
+    PositionalEvent,
+    RequiredMissingEvent,
+    StartEvent,
+    SubparserEndEvent,
+    SubparserStartEvent,
+    SubparserUnknownEvent,
+    UnknownOptionEvent,
+    UnknownPositionalEvent,
+    VersionRequestedEvent,
+    WarningEvent,
+    WrongArgCountEvent,
+)
+from ._parser import ArgGroup, MutexGroup, Parser, SubParsersAction
+from ._sax import SAXParser, arg_group, argument, help, mutex_group, version
 
-__all__ = [
+# Kept grouped by category rather than sorted.
+__all__ = [  # noqa: RUF022
     'SUPPRESS', 'OPTIONAL', 'ZERO_OR_MORE', 'ONE_OR_MORE', 'PARSER',
     'REMAINDER', 'ArgumentError', 'ArgumentTypeError', 'Namespace',
     'Action', 'HelpAction', 'VersionAction', 'make_action',
@@ -48,5 +73,5 @@ __all__ = [
     'UnknownOptionEvent', 'UnknownPositionalEvent',
     'SubParsersAction',
     'SubparserStartEvent', 'SubparserEndEvent', 'SubparserUnknownEvent',
-    'argument', 'arg_group', 'mutex_group',
+    'arg_group', 'mutex_group',
 ]

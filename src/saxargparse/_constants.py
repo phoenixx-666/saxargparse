@@ -19,7 +19,6 @@ we support, and the provenance headers preserve attribution.
 
 from gettext import gettext as _
 
-
 #: Sentinel meaning "omit from help" / "no default" / "no dest".
 #:
 #: Checked with ``is``, not ``==`` — argparse's convention, preserved
@@ -89,15 +88,16 @@ def _get_action_name(argument):
         metavar = argument.metavar
         if not isinstance(metavar, tuple):
             return metavar
+        # %-formatting kept on purpose: it formats a tuple, exactly as CPython does.
         if argument.nargs == ZERO_OR_MORE and len(metavar) == 2:
-            return '%s[, %s]' % metavar
+            return '%s[, %s]' % metavar  # noqa: UP031
         if argument.nargs == ONE_OR_MORE:
-            return '%s[, %s]' % metavar
+            return '%s[, %s]' % metavar  # noqa: UP031
         return ', '.join(metavar)
     if argument.dest not in (None, SUPPRESS):
         return argument.dest
     if argument.choices:
-        return '{%s}' % ','.join(map(str, argument.choices))
+        return f'{{{",".join(map(str, argument.choices))}}}'
     return None
 
 
@@ -158,8 +158,8 @@ class ArgumentError(Exception):
             fmt = '%(message)s'
         else:
             fmt = _('argument %(argument_name)s: %(message)s')
-        return fmt % dict(message=self.message,
-                          argument_name=self.argument_name)
+        return fmt % {'message': self.message,
+                      'argument_name': self.argument_name}
 
 
 class ArgumentTypeError(Exception):
@@ -274,7 +274,8 @@ def _prog_name(prog=None):
     Returns:
         The program name string to use in usage and error messages.
     """
-    import os, sys
+    import os
+    import sys
     if prog is not None:
         return prog
     arg0 = sys.argv[0]
