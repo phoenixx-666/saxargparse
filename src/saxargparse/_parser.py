@@ -735,6 +735,8 @@ class Parser:
         """Classify one token as option, positional, or ``'--'``.
 
         Returns:
+            One of the following:
+
             - ``None`` for a positional token (any of: not
               prefix-prefixed, single character, a lone negative
               number when no negative-number options exist, contains
@@ -858,12 +860,13 @@ class Parser:
         Example:
             Shell-quote-aware:
 
-            ```python
-            import shlex
-            class MyParser(Parser):
-                def convert_arg_line_to_args(self, line):
-                    return shlex.split(line)
-            ```
+            .. code-block:: python
+
+               import shlex
+               class MyParser(Parser):
+                   def convert_arg_line_to_args(self, line):
+                       return shlex.split(line)
+
         """
         return [arg_line]
 
@@ -1049,6 +1052,14 @@ class Parser:
         mutex_used: dict[str, Action] = {}       # mg id -> Action that fired
 
         def fire(action, values, option_string=None):
+            """Emit the event for one matched action.
+
+            Yields :class:`HelpRequestedEvent` or
+            :class:`VersionRequestedEvent` for help/version actions, a
+            :class:`DuplicateEvent` when a single-use action repeats, and
+            otherwise an :class:`OptionEvent` (when ``option_string`` is
+            given) or a :class:`PositionalEvent`.
+            """
             if isinstance(action, HelpAction):
                 yield HelpRequestedEvent(action); return
             if isinstance(action, VersionAction):
@@ -1095,6 +1106,13 @@ class Parser:
                 yield PositionalEvent(action, values)
 
         def consume_optional(start):
+            """Process the option token at ``args[start]``.
+
+            Yields the events for one option occurrence — including
+            bundled short flags and ``--opt=value`` forms — or an error
+            event (ambiguous, unknown, wrong argument count, invalid
+            value). Returns the index of the next unprocessed token.
+            """
             tuples = option_indices[start]
             opt_strings = {t[1] for t in tuples}
             if len(opt_strings) > 1:
@@ -1226,6 +1244,15 @@ class Parser:
             return start + 1 + arg_count
 
         def fire_subparser(action, raw):
+            """Dispatch to the subcommand named by ``raw[0]``.
+
+            Yields a :class:`SubparserUnknownEvent` when the name is
+            missing (and required) or unknown. Otherwise yields a
+            :class:`SubparserStartEvent`, every event of the child
+            parser's own ``iter_events``, then a
+            :class:`SubparserEndEvent`; the child's unrecognised tokens
+            are added to this parser's ``extras``.
+            """
             seen_actions.add(action)
             if not raw:
                 if action.required:
@@ -1265,6 +1292,13 @@ class Parser:
         positionals = [a for a in self._actions if not a.option_strings]
 
         def consume_positionals(start):
+            """Match remaining positionals against the tokens from ``start``.
+
+            Yields one :class:`PositionalEvent` (or the subparser events)
+            per matched action, or an :class:`InvalidValueEvent` on a bad
+            value. Matched actions are removed from ``positionals``.
+            Returns the index of the next unconsumed token.
+            """
             counts = match_arguments_partial(positionals, pattern[start:])
             for action, n in zip(positionals, counts):
                 raw = args[start:start + n]
@@ -1403,25 +1437,24 @@ class Parser:
         instance (mutated). The full mapping:
 
         - :class:`OptionEvent` / :class:`PositionalEvent` →
-        ``setattr(target, ev.action.dest, ev.values)``
+          ``setattr(target, ev.action.dest, ev.values)``
         - :class:`DefaultEvent` → ``setattr`` only if the attribute is absent
         - :class:`SubparserStartEvent` → ``setattr(target, action.dest,
-        canonical_name)`` when ``dest`` is not ``SUPPRESS``
+          canonical_name)`` when ``dest`` is not ``SUPPRESS``
         - :class:`WarningEvent` → write to stderr
         - :class:`HelpRequestedEvent` / :class:`VersionRequestedEvent`
-        → print, then ``SystemExit(0)``
+          → print, then ``SystemExit(0)``
         - :class:`ErrorEvent` → raise :class:`ArgumentError`
         - ``EndEvent.extras`` non-empty → raise :class:`ArgumentError`
-        with argparse's "unrecognized arguments" message
+          with argparse's "unrecognized arguments" message
 
         .. note::
 
-        ``target.__post_init__()`` is **not** called by this method.
-        Dataclasses invoke it automatically during construction — with
-        default values, before any parsing happens. To validate parsed
-        values, inspect ``target`` after this method returns, or pass
-        an already-constructed target with values that need only
-        attribute assignment (not re-validation).
+           ``target.__post_init__()`` is **not** called by this method.
+           Dataclasses invoke it automatically during construction — with
+           default values, before any parsing happens. To validate parsed
+           values, call your own validation method on ``target`` after
+           this method returns.
 
         Args:
             target: The destination. A class is instantiated
@@ -1429,7 +1462,7 @@ class Parser:
             args: Argument list. Defaults to ``sys.argv[1:]``.
 
         Returns:
-            The target, after mutation and ``__post_init__``.
+            The target, after mutation.
 
         Raises:
             ArgumentError: On any parse error, including
@@ -1457,13 +1490,13 @@ class Parser:
         usable in tests without catching ``SystemExit``. Wrap in
         ``try / except ArgumentError`` for argparse-like exit:
 
-        ```python
-        try:
-            ns = parser.parse_args(argv)
-        except ArgumentError as exc:
-            print(f'error: {exc}', file=sys.stderr)
-            sys.exit(2)
-        ```
+        .. code-block:: python
+
+           try:
+               ns = parser.parse_args(argv)
+           except ArgumentError as exc:
+               print(f'error: {exc}', file=sys.stderr)
+               sys.exit(2)
 
         ``--help`` and ``--version`` still call ``SystemExit(0)`` —
         that behaviour is preserved.

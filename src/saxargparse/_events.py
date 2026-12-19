@@ -513,11 +513,11 @@ class UnknownOptionEvent:
     failure. Default ``on_unknown_option`` is silent. Override to
     raise, log, or filter:
 
-    ```python
-    def on_unknown_option(self, ev):
-        if not ev.option_string.startswith('--plugin-'):
-            raise ArgumentError(None, f'unrecognized option: {ev.option_string}')
-    ```
+    .. code-block:: python
+
+       def on_unknown_option(self, ev):
+           if not ev.option_string.startswith('--plugin-'):
+               raise ArgumentError(None, f'unrecognized option: {ev.option_string}')
 
     Attributes:
         option_string: The unrecognized token as typed.

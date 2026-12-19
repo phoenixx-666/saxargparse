@@ -1,4 +1,19 @@
 # SPDX-License-Identifier: MIT
+"""Event-driven (SAX-style) command-line argument parsing.
+
+Where :mod:`argparse` builds a namespace, saxargparse turns ``argv`` into
+a stream of events — one per option, positional, default, error, and so
+on — that your code can handle as they arrive. It is organised in layers:
+
+* :class:`Parser` — the low-level engine. :meth:`Parser.iter_events`
+  yields the events; :meth:`Parser.parse_into` folds them into an object
+  with argparse semantics.
+* :class:`SAXParser` — the declarative layer. Decorate methods with
+  :func:`argument`, :func:`arg_group` and friends; each method handles
+  its option's events, and ``on_*`` hooks handle the rest.
+* :class:`ArgumentParser` — an argparse-flavoured facade over
+  :class:`Parser`. See its docstring for where it differs from argparse.
+"""
 from ._constants import (
     SUPPRESS, OPTIONAL, ZERO_OR_MORE, ONE_OR_MORE, PARSER, REMAINDER,
     ArgumentError, ArgumentTypeError, Namespace,

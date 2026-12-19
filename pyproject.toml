@@ -15,10 +15,10 @@ license-files = ["LICENSE", "LICENSE-PSF", "NOTICE"]
 requires-python = ">=3.11"
 
 authors = [
-    { name = "Your Name", email = "you@example.com" },
+    { name = "phoenixx-666", email = "phoenixx-616@protonmail.com" },
 ]
 maintainers = [
-    { name = "Your Name", email = "you@example.com" },
+    { name = "phoenixx-666", email = "phoenixx-616@protonmail.com" },
 ]
 
 keywords = [
@@ -43,7 +43,6 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Libraries :: Python Modules",
-    "Typing :: Typed",
 ]
 
 # No runtime dependencies: stdlib only.

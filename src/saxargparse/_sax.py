@@ -884,18 +884,18 @@ class SAXParser:
     via :func:`_walk` and dispatches every event to the appropriate
     hook or method body.
 
-    ```python
-    class Greet(SAXParser):
-        PROG = 'greet'
+    .. code-block:: python
 
-        @argument('name', help='who to greet')
-        def _name(self, ev):
-            self.name = ev.values
+       class Greet(SAXParser):
+           PROG = 'greet'
 
-    g = Greet()
-    g.parse(['world'])
-    print(g.name)     # 'world'
-    ```
+           @argument('name', help='who to greet')
+           def _name(self, ev):
+               self.name = ev.values
+
+       g = Greet()
+       g.parse(['world'])
+       print(g.name)     # 'world'
 
     **State.** ``self`` is where parsed values live. ``self.name = ev.values``
     is the equivalent of ``namespace.name = ev.values`` — no dict, no
@@ -1063,10 +1063,11 @@ class SAXParser:
         appeared on argv, not on the default. Override to see every
         default:
 
-        ```python
-        def on_default(self, ev):
-            print(f'default: {ev.action.dest} = {ev.value!r}')
-        ```
+        .. code-block:: python
+
+           def on_default(self, ev):
+               print(f'default: {ev.action.dest} = {ev.value!r}')
+
         """
         pass
 
@@ -1104,11 +1105,11 @@ class SAXParser:
         Override to continue past errors — return normally and the
         parser keeps processing subsequent argv:
 
-        ```python
-        def on_error(self, ev):
-            self.errors = getattr(self, 'errors', []) + [ev.message]
-            # returning normally → parse continues
-        ```
+        .. code-block:: python
+
+           def on_error(self, ev):
+               self.errors = getattr(self, 'errors', []) + [ev.message]
+               # returning normally → parse continues
 
         The specific ``on_*`` hooks below all delegate here by
         default. Override one to handle only that kind.
@@ -1155,11 +1156,12 @@ class SAXParser:
         event was **replaced** by this event — its handler never ran.
         To implement "last wins", dispatch ``ev.offender_event``:
 
-        ```python
-        def on_mutex_violation(self, ev):
-            print(f'warning: {ev.message}; using last')
-            self._dispatch(ev.offender_event)
-        ```
+        .. code-block:: python
+
+           def on_mutex_violation(self, ev):
+               print(f'warning: {ev.message}; using last')
+               self._dispatch(ev.offender_event)
+
         """
         self.on_error(ev)
 
@@ -1189,12 +1191,13 @@ class SAXParser:
         raise :class:`~saxargparse.ArgumentError` for strictness, or
         to filter specific prefixes (e.g. ``--plugin-*``):
 
-        ```python
-        def on_unknown_option(self, ev):
-            if not ev.option_string.startswith('--plugin-'):
-                raise ArgumentError(None,
-                    f'unrecognized option: {ev.option_string}')
-        ```
+        .. code-block:: python
+
+           def on_unknown_option(self, ev):
+               if not ev.option_string.startswith('--plugin-'):
+                   raise ArgumentError(None,
+                       f'unrecognized option: {ev.option_string}')
+
         """
         pass
 
@@ -1323,12 +1326,12 @@ class SAXParser:
 
         .. note::
 
-        This method does **not** call ``sink.__post_init__()``.
-        ``__post_init__`` is a dataclass protocol invoked automatically
-        during construction — calling it again here would double-run
-        construction-time validation. For post-parse validation,
-        override :meth:`on_end` (which fires during ``parse()``) or
-        inspect ``self.sink`` after this method returns.
+           This method does **not** call ``sink.__post_init__()``.
+           ``__post_init__`` is a dataclass protocol invoked automatically
+           during construction — calling it again here would double-run
+           construction-time validation. For post-parse validation,
+           override :meth:`on_end` (which fires during ``parse()``) or
+           inspect ``self.sink`` after this method returns.
 
         Args:
             argv: Argument list. Defaults to ``sys.argv[1:]``.

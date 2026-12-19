@@ -138,8 +138,8 @@ class _SubParsersProxy:
                 (still selectable, just not listed).
             aliases: Additional names that dispatch to the same parser.
                 The canonical ``name`` — not the alias — goes to ``dest``.
-            **kwargs: Forwarded to :class:`Parser`'s constructor. Common
-                choices: ``description=``, ``epilog=``, ``usage=``,
+            **kwargs: Forwarded to :class:`Parser`'s constructor. Commonly
+                used: ``description=``, ``epilog=``, ``usage=``,
                 ``formatter_class=``, ``add_help=``.
 
         Returns:
