@@ -1,6 +1,6 @@
 """The sink pattern with subparsers. One dataclass flattens state
 across the entire command tree, no per-subcommand result objects."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from saxargparse import SAXParser, argument
 
@@ -32,7 +32,7 @@ class Git(SAXParser):
 
     class Checkout(SAXParser):
         name = 'checkout'
-        aliases = ['co']
+        aliases = ('co',)
         help = 'switch branches'
 
         @argument('branch')

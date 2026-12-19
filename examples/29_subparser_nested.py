@@ -33,7 +33,7 @@ class Git(SAXParser):
 
         class Remove(SAXParser):
             name = 'remove'
-            aliases = ['rm']
+            aliases = ('rm',)
             help = 'remove a remote'
 
             @argument('name', help='remote name')
@@ -45,11 +45,11 @@ class Git(SAXParser):
 
         class List(SAXParser):
             name = 'list'
-            aliases = ['ls']
+            aliases = ('ls',)
             help = 'list remotes'
 
             def on_end(self, ev):
-                print(f'  remote list')
+                print('  remote list')
 
     class Status(SAXParser):
         name = 'status'

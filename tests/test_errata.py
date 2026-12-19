@@ -1,10 +1,19 @@
 import pytest
 
 from saxargparse import (
-    Parser, Namespace, SAXParser, argument, ArgumentError, AtFileErrorEvent,
-    OptionEvent, PositionalEvent, DefaultEvent, DuplicateEvent,
-      ErrorEvent,
-    HelpRequestedEvent, VersionRequestedEvent, EndEvent,
+    ArgumentError,
+    AtFileErrorEvent,
+    DuplicateEvent,
+    EndEvent,
+    ErrorEvent,
+    HelpRequestedEvent,
+    Namespace,
+    OptionEvent,
+    Parser,
+    PositionalEvent,
+    SAXParser,
+    VersionRequestedEvent,
+    argument,
 )
 
 
@@ -15,7 +24,7 @@ def test_single_error_message_no_duplicate_prefix():
     p = Parser(add_help=False)
     p.add_argument('--config', '-c', single=True)
     evs = list(p.iter_events(['--config', 'a', '--config', 'b']))
-    err = [e for e in evs if isinstance(e, DuplicateEvent)][0]
+    err = next(e for e in evs if isinstance(e, DuplicateEvent))
     assert err.message == 'may only be given once'
     with pytest.raises(ArgumentError) as ei:
         p.parse_into(Namespace, ['--config', 'a', '--config', 'b'])
@@ -225,7 +234,8 @@ def test_default_event_does_not_reach_action_method():
 
 def test_on_default_hook_sees_defaults():
     class CLI(SAXParser):
-        seen = []
+        # Deliberately a shared class attribute: the on_default hook appends to it.
+        seen = []  # noqa: RUF012
 
         @argument('--verbose', flag=True, default=False)
         def _v(self, ev):

@@ -1,6 +1,7 @@
 from saxargparse import (
-    Parser, SUPPRESS,
-    SAXParser, argument,
+    SUPPRESS,
+    SAXParser,
+    argument,
 )
 
 

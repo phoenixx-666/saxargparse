@@ -7,11 +7,9 @@ loud-failure behaviour for removed features.
 For new code, prefer SAXParser (declarative) or Parser (imperative).
 The facade exists for gradual migration from argparse.
 """
-import sys
 from pathlib import Path
 
-from saxargparse import ArgumentParser, ArgumentError, Namespace
-
+from saxargparse import ArgumentError, ArgumentParser
 
 # ---------------------------------------------------------------------------
 # 1. Constructing the parser
@@ -201,7 +199,7 @@ def demo_parse_args_errors():
     try:
         p.parse_args(['src/'])   # missing required
     except ArgumentError as exc:
-        print(f'  would print usage to stderr, then sys.exit(2)')
+        print('  would print usage to stderr, then sys.exit(2)')
         print(f'  message: {exc}')
     print()
 

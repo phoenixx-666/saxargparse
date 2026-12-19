@@ -1,6 +1,6 @@
 """Both modes coexist: bracket the noisy ones, tag the ones that don't
 cluster. Use whichever reads better for each group."""
-from saxargparse import SAXParser, argument, arg_group
+from saxargparse import SAXParser, arg_group, argument
 
 
 class CLI(SAXParser):

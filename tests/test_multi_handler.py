@@ -1,8 +1,10 @@
 import pytest
 
 from saxargparse import (
-    Parser, Namespace, ArgumentError,
-    StartEvent, OptionEvent, ErrorEvent, EndEvent,
+    ArgumentError,
+    ErrorEvent,
+    OptionEvent,
+    Parser,
 )
 
 
@@ -94,7 +96,7 @@ def test_nargs_2_4_clamps_to_max():
     p.add_argument('--items', nargs='2-4')
     p.add_argument('rest', nargs='*')
     evs = _events(p, ['--items', 'a', 'b', 'c', 'd', 'e', 'f'])
-    opt = [e for e in evs if isinstance(e, OptionEvent)][0]
+    opt = next(e for e in evs if isinstance(e, OptionEvent))
     assert opt.values == ['a', 'b', 'c', 'd']
     # 'e', 'f' become the positional 'rest'
     from saxargparse import PositionalEvent

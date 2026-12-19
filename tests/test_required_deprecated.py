@@ -1,11 +1,15 @@
-import io
 import pytest
 
 from saxargparse import (
-    Parser, SAXParser, argument, help,
-    Namespace, ArgumentError,
-    OptionEvent, PositionalEvent,
-    RequiredMissingEvent, WarningEvent,
+    ArgumentError,
+    Namespace,
+    OptionEvent,
+    Parser,
+    PositionalEvent,
+    RequiredMissingEvent,
+    SAXParser,
+    WarningEvent,
+    argument,
 )
 
 
@@ -16,7 +20,7 @@ def test_required_option_missing():
     evs = list(p.iter_events([]))
     assert [type(e).__name__ for e in evs][-2:] == [
         'RequiredMissingEvent', 'EndEvent']
-    ev = [e for e in evs if isinstance(e, RequiredMissingEvent)][0]
+    ev = next(e for e in evs if isinstance(e, RequiredMissingEvent))
     assert ev.action is None
     assert 'config' in ev.message
     assert len(ev.actions) == 1
@@ -43,7 +47,7 @@ def test_required_message_lists_all():
     p.add_argument('files', nargs='+')
     p.add_argument('--config', '-c', required=True)
     evs = list(p.iter_events([]))
-    req = [e for e in evs if isinstance(e, RequiredMissingEvent)][0]
+    req = next(e for e in evs if isinstance(e, RequiredMissingEvent))
     assert 'files' in req.message
     assert '--config' in req.message
 

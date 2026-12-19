@@ -1,5 +1,4 @@
 """Two patterns for custom help/version output."""
-import sys
 from saxargparse import SAXParser, argument, help, version
 
 

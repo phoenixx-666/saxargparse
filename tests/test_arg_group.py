@@ -220,7 +220,7 @@ def test_bracket_end_with_no_begin():
         @argument('--x', flag=True)
         def _x(self, ev): ...
 
-    with pytest.raises(ValueError, match='no matching @arg_group.begin'):
+    with pytest.raises(ValueError, match=r'no matching @arg_group\.begin'):
         _parser(CLI)
 
 
@@ -280,7 +280,7 @@ def test_tag_then_begin_same_id_errors():
         @argument('--b', flag=True)
         def _b(self, ev): ...
 
-    with pytest.raises(ValueError, match='created via @arg_group.tag'):
+    with pytest.raises(ValueError, match=r'created via @arg_group\.tag'):
         _parser(CLI)
 
 
@@ -383,7 +383,6 @@ def test_help_multi_group_order():
 
 # ------------------------------------------------------- parse_into routing
 def test_grouped_action_parses_into_target():
-    from saxargparse import Namespace
     from dataclasses import dataclass, field
 
     @dataclass

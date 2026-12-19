@@ -1,6 +1,6 @@
 import pytest
 
-from saxargparse import SAXParser, argument
+from saxargparse import SAXParser
 
 
 def _names(cls):
@@ -51,7 +51,7 @@ def test_attr_name_ignored_when_name_set():
 
 
 def test_no_name_no_attr_fallback():
-    """A SAXHandler subclass without name uses attr/class name."""
+    """A SAXParser subclass without name uses attr/class name."""
     class Foo(SAXParser):
         pass
     class CLI(SAXParser):
@@ -156,7 +156,7 @@ def test_name_must_be_string_or_none():
         _names(CLI)
 
 
-def test_saxhandler_itself_not_subparser():
+def test_saxparser_itself_not_subparser():
     class CLI(SAXParser):
         handler = SAXParser      # the base itself
         class Real(SAXParser):

@@ -1,7 +1,7 @@
 """A base-class bracket auto-closes at the end of the base class body.
 Subclass actions land in `options:` by default, which is what you want
 unless you explicitly tag them."""
-from saxargparse import SAXParser, argument, arg_group
+from saxargparse import SAXParser, arg_group, argument
 
 
 class Base(SAXParser):

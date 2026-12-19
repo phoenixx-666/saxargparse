@@ -1,5 +1,5 @@
 """nargs ranges: '2+' and '2-4'."""
-from saxargparse import SAXParser, argument, ArgumentError
+from saxargparse import ArgumentError, SAXParser, argument
 
 
 class Batch(SAXParser):

@@ -19,10 +19,10 @@ class Lenient(SAXParser):
 
 
 if __name__ == '__main__':
-    l = Lenient()
-    l.parse(['--port', 'abc', '--mode', 'medium', '--port', '8080'])
-    print(f'port = {getattr(l, "port", None)}')
-    print(f'mode = {getattr(l, "mode", None)}')
+    cli = Lenient()
+    cli.parse(['--port', 'abc', '--mode', 'medium', '--port', '8080'])
+    print(f'port = {getattr(cli, "port", None)}')
+    print(f'mode = {getattr(cli, "mode", None)}')
     print('errors:')
-    for msg in getattr(l, 'errors', []):
+    for msg in getattr(cli, 'errors', []):
         print(f'  - {msg}')

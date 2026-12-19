@@ -1,11 +1,13 @@
+from dataclasses import dataclass
+
 import pytest
-from dataclasses import dataclass, field
 
 from saxargparse import (
-    SAXParser, Parser, argument, SUPPRESS,
-    Namespace, ArgumentError,
-    StartEvent, EndEvent, OptionEvent, PositionalEvent,
-    SubparserStartEvent, SubparserEndEvent, SubparserUnknownEvent,
+    ArgumentError,
+    Parser,
+    SAXParser,
+    SubparserStartEvent,
+    argument,
 )
 
 
@@ -79,7 +81,7 @@ def test_alias_dispatch():
 
         class Start(SAXParser):
             name = 'start'
-            aliases = ['launch', 'run']
+            aliases = ('launch', 'run')
             @argument('target')
             def _target(self, ev):
                 calls.append(ev.values)
@@ -94,10 +96,10 @@ def test_alias_in_events():
     class CLI(SAXParser):
         class Start(SAXParser):
             name = 'start'
-            aliases = ['s']
+            aliases = ('s',)
 
     evs = _events(CLI(), ['s'])
-    start_ev = [e for e in evs if isinstance(e, SubparserStartEvent)][0]
+    start_ev = next(e for e in evs if isinstance(e, SubparserStartEvent))
     assert start_ev.name == 's'
     assert start_ev.canonical_name == 'start'
 
@@ -324,7 +326,7 @@ def test_help_alias_in_pseudo_action():
         PROG = 'tool'
         class Start(SAXParser):
             name = 'start'
-            aliases = ['s', 'launch']
+            aliases = ('s', 'launch')
             help = 'start an app'
 
     out = CLI()._compile().format_help()
@@ -374,7 +376,7 @@ def test_subparser_standalone():
             def _target(self, ev):
                 calls.append(ev.values)
 
-    # Standalone parse: Start is an ordinary SAXHandler
+    # Standalone parse: Start is an ordinary SAXParser
     CLI.Start().parse(['app1'])
     assert calls == ['app1']
 

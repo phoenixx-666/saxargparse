@@ -1,10 +1,15 @@
 import pytest
 
 from saxargparse import (
-    SAXParser, argument, argument as _a, Namespace, ArgumentError, SUPPRESS,
-    OptionEvent, PositionalEvent,
-    MutexViolationEvent, MutexRequiredEvent,
-    arg_group, mutex_group,
+    ArgumentError,
+    MutexRequiredEvent,
+    MutexViolationEvent,
+    Namespace,
+    OptionEvent,
+    SAXParser,
+    arg_group,
+    argument,
+    mutex_group,
 )
 
 
@@ -100,7 +105,7 @@ def test_violation_message_no_name():
 
     p = _parser(CLI)
     evs = list(p.iter_events(['--fast', '--slow']))
-    v = [e for e in evs if isinstance(e, MutexViolationEvent)][0]
+    v = next(e for e in evs if isinstance(e, MutexViolationEvent))
     assert 'not allowed with argument --fast' in v.message
     assert 'mutually exclusive group' not in v.message
 
@@ -117,7 +122,7 @@ def test_violation_message_with_name():
 
     p = _parser(CLI)
     evs = list(p.iter_events(['--fast', '--slow']))
-    v = [e for e in evs if isinstance(e, MutexViolationEvent)][0]
+    v = next(e for e in evs if isinstance(e, MutexViolationEvent))
     assert "not allowed with argument --fast" in v.message
     assert "(mutually exclusive group: 'output mode')" in v.message
 
@@ -171,7 +176,7 @@ def test_violation_exposes_wrapped_event():
 
     p = _parser(CLI)
     evs = list(p.iter_events(['--fast', '--slow']))
-    v = [e for e in evs if isinstance(e, MutexViolationEvent)][0]
+    v = next(e for e in evs if isinstance(e, MutexViolationEvent))
     assert v.offender_event is not None
     assert v.offender_event.action.dest == 'slow'
 
@@ -221,7 +226,7 @@ def test_required_message_with_name():
 
     p = _parser(CLI)
     evs = list(p.iter_events([]))
-    req = [e for e in evs if isinstance(e, MutexRequiredEvent)][0]
+    req = next(e for e in evs if isinstance(e, MutexRequiredEvent))
     assert '(--group' in req.message or "(group: 'output mode')" in req.message
 
 
@@ -237,7 +242,7 @@ def test_required_message_no_name():
 
     p = _parser(CLI)
     evs = list(p.iter_events([]))
-    req = [e for e in evs if isinstance(e, MutexRequiredEvent)][0]
+    req = next(e for e in evs if isinstance(e, MutexRequiredEvent))
     assert 'one of the arguments' in req.message
     assert 'group' not in req.message.split('required')[1]
 
@@ -304,7 +309,7 @@ def test_bracket_unclosed_at_walk_end_errors():
         @argument('--b', flag=True)
         def _b(self, ev): ...
 
-    with pytest.raises(ValueError, match='unclosed @mutex_group.begin'):
+    with pytest.raises(ValueError, match=r'unclosed @mutex_group\.begin'):
         _parser(CLI)
 
 
@@ -355,7 +360,7 @@ def test_tag_inside_bracket_errors():
         @argument('--c', flag=True)
         def _c(self, ev): ...
 
-    with pytest.raises(ValueError, match='inside an open @mutex_group.begin'):
+    with pytest.raises(ValueError, match=r'inside an open @mutex_group\.begin'):
         _parser(CLI)
 
 
@@ -369,7 +374,7 @@ def test_nested_begin_errors():
         @argument('--b', flag=True)
         def _b(self, ev): ...
 
-    with pytest.raises(ValueError, match='nested @mutex_group.begin'):
+    with pytest.raises(ValueError, match=r'nested @mutex_group\.begin'):
         _parser(CLI)
 
 
@@ -383,7 +388,7 @@ def test_arg_begin_inside_mutex_errors():
         @argument('--b', flag=True)
         def _b(self, ev): ...
 
-    with pytest.raises(ValueError, match='close @mutex_group.begin'):
+    with pytest.raises(ValueError, match=r'close @mutex_group\.begin'):
         _parser(CLI)
 
 
@@ -401,7 +406,7 @@ def test_arg_end_inside_mutex_errors():
         @argument('--c', flag=True)
         def _c(self, ev): ...
 
-    with pytest.raises(ValueError, match='close @mutex_group.end'):
+    with pytest.raises(ValueError, match=r'close @mutex_group\.end'):
         _parser(CLI)
 
 

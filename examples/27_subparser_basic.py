@@ -1,5 +1,5 @@
 """The classic multi-command CLI. Each subcommand is a nested
-SAXHandler subclass. `SUBPARSERS_DEST` records which command ran."""
+SAXParser subclass. `SUBPARSERS_DEST` records which command ran."""
 from saxargparse import SAXParser, argument
 
 

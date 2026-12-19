@@ -10,7 +10,7 @@ class Git(SAXParser):
 
     class Checkout(SAXParser):
         name = 'checkout'
-        aliases = ['co', 'sw']       # `git co`, `git sw`
+        aliases = ('co', 'sw')       # `git co`, `git sw`
         help = 'switch branches'
 
         @argument('branch', help='branch name')
@@ -22,7 +22,7 @@ class Git(SAXParser):
 
     class Commit(SAXParser):
         name = 'commit'
-        aliases = ['ci']
+        aliases = ('ci',)
         help = 'record changes'
 
         @argument('-m', '--message')

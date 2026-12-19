@@ -1,7 +1,8 @@
-import pytest
 from dataclasses import dataclass, field
 
-from saxargparse import Parser, Namespace, ArgumentError
+import pytest
+
+from saxargparse import ArgumentError, Namespace, Parser
 
 
 # ----------------------------------------------------------- basic

@@ -1,6 +1,6 @@
 """Stacked @argument decorators (one handler, several option strings)
 all join the same group. The `ev.option_string` tells you which fired."""
-from saxargparse import SAXParser, argument, arg_group
+from saxargparse import SAXParser, arg_group, argument
 
 
 class CLI(SAXParser):

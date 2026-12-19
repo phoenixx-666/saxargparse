@@ -7,9 +7,11 @@ def make_cli(group_name=None):
     class CLI(SAXParser):
         PROG = 'tool'
     if group_name is None:
-        g = lambda: mutex_group(id='mode', required=True)
+        def g():
+            return mutex_group(id='mode', required=True)
     else:
-        g = lambda: mutex_group(group_name, id='mode', required=True)
+        def g():
+            return mutex_group(group_name, id='mode', required=True)
 
     CLI._fast = g()(argument('--fast', flag=True)(
         lambda self, ev: setattr(self, 'fast', True)))

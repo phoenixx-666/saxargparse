@@ -40,7 +40,7 @@ def test_eager_help_via_alias(capsys):
 
         class Sub(SAXParser):
             name = 'sub'
-            aliases = ['s']
+            aliases = ('s',)
 
     with pytest.raises(SystemExit):
         CLI().parse(['s', '-h'])

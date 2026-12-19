@@ -1,5 +1,5 @@
 """single=True: at most one occurrence; duplicates are errors."""
-from saxargparse import SAXParser, argument, ArgumentError
+from saxargparse import ArgumentError, SAXParser, argument
 
 
 class Cfg(SAXParser):

@@ -1,6 +1,6 @@
 """A mutex group living inside an arg group. The mutex renders only in
 the usage line; the arg group renders as a normal section."""
-from saxargparse import SAXParser, argument, arg_group, mutex_group
+from saxargparse import SAXParser, arg_group, argument, mutex_group
 
 
 class CLI(SAXParser):

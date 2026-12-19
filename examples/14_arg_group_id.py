@@ -1,5 +1,5 @@
 """id= separates the lookup key from the display name. Tag by either."""
-from saxargparse import SAXParser, argument, arg_group
+from saxargparse import SAXParser, arg_group, argument
 
 
 class CLI(SAXParser):

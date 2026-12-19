@@ -1,6 +1,6 @@
 """Tag actions into a named group. Tagged actions render under their
 own header, not under 'options:'."""
-from saxargparse import SAXParser, argument, arg_group
+from saxargparse import SAXParser, arg_group, argument
 
 
 class CLI(SAXParser):

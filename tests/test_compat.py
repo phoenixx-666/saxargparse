@@ -8,10 +8,12 @@ sys.exit(2)).
 import sys
 
 import pytest
-from dataclasses import dataclass, field
 
 from saxargparse import (
-    ArgumentParser, Parser, Namespace, ArgumentError,
+    ArgumentError,
+    ArgumentParser,
+    Namespace,
+    Parser,
 )
 
 
