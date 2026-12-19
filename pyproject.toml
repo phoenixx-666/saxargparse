@@ -66,7 +66,7 @@ Homepage = "https://github.com/phoenixx-666/saxargparse"
 Documentation = "https://saxargparse.readthedocs.io/"
 Repository = "https://github.com/phoenixx-666/saxargparse"
 Issues = "https://github.com/phoenixx-666/saxargparse/issues"
-Changelog = "https://github.com/phoenixx-666/saxargparse/blob/main/CHANGELOG.md"
+# Changelog = "https://github.com/phoenixx-666/saxargparse/blob/main/CHANGELOG.md"
 
 # -----------------------------------------------------------------------------
 # Wheel / sdist layout (src-layout)
