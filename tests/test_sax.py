@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from saxargparse import Parser, SAXParser, make_action
+from saxargparse import ArgumentError, Parser, SAXParser, make_action
 from saxargparse._sax import argument
 
 
@@ -127,3 +127,31 @@ def test_parse_into_does_not_double_call_post_init():
     cfg = p.parse_into(Cfg, ['-v'])
     assert cfg.verbose is True
     assert calls == ['post_init']        # only the construction call
+
+
+def test_dispatch_stack_is_reset_after_an_error_in_a_subparser():
+    class CLI(SAXParser):
+        class Sub(SAXParser):
+            name = 'sub'
+
+            @argument('--n', type=int)
+            def _n(self, ev):
+                pass
+
+    cli = CLI()
+    with pytest.raises(ArgumentError):
+        cli.parse(['sub', '--n', 'x'])
+    assert cli._stack == [cli]          # not left holding the child frame
+
+
+def test_dispatch_stack_is_reset_after_help_exits_from_a_subparser():
+    class CLI(SAXParser):
+        PROG = 'tool'
+
+        class Sub(SAXParser):
+            name = 'sub'
+
+    cli = CLI()
+    with pytest.raises(SystemExit):
+        cli.parse(['sub', '-h'])
+    assert cli._stack == [cli]

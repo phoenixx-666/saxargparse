@@ -6,6 +6,8 @@
 
 **SAX-style event-driven command line argument parsing for Python.**
 
+<!-- docs:start -->
+
 ## What is saxargparse?
 
 `saxargparse` is a command-line argument parser for Python. It covers the same ground as `argparse` — options, positionals, types, choices, help, version, subcommands, argument groups — with a different internal shape.
@@ -464,6 +466,8 @@ A few choices that differ from argparse, and why:
 
 Python 3.11+ required. No runtime dependencies — stdlib only.
 
+<!-- docs:end -->
+
 ## License
 
 **MIT AND PSF-2.0.** Dual-licensed, split by origin:
@@ -488,6 +492,14 @@ pip install -e ".[dev]"
 
 # examples — runs all, reports failures at the end
 ./run-examples.sh
+
+# docs (Sphinx) — same strictness as Read the Docs
+pip install -e ".[docs]"
+python -m sphinx -W --keep-going -b html docs docs/_build/html
+
+# docs, live reload while editing (also watches the docstrings)
+pip install sphinx-autobuild
+sphinx-autobuild docs docs/_build/html --watch src
 ```
 
 Contributions welcome. Bug reports and feature requests via [GitHub Issues](https://github.com/phoenixx-666/saxargparse/issues).

@@ -3,7 +3,7 @@ __pycache__/
 *.egg-info/
 /build
 /dist
-/site
+/docs/_build/
 /.env/
 /.env*/
 .mypy_cache/

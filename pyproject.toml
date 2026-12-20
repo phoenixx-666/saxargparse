@@ -53,9 +53,9 @@ dev = [
     "ruff>=0.5",
 ]
 docs = [
-    "mkdocs>=1.6",
-    "mkdocs-material>=9.5",
-    "mkdocstrings[python]>=0.26",
+    "sphinx>=8.1",
+    "furo>=2024.8",
+    "myst-parser>=4.0",
 ]
 
 [project.urls]
@@ -72,17 +72,14 @@ Issues = "https://github.com/phoenixx-666/saxargparse/issues"
 packages = ["src/saxargparse"]
 
 [tool.hatch.build.targets.sdist]
+# README.md (readme) and the LICENSE*/NOTICE files (license-files) are added
+# automatically; list only what hatchling would not pick up on its own.
 include = [
     "src/saxargparse",
     "tests",
     "examples",
     "docs",
-    "mkdocs.yml",
     ".readthedocs.yaml",
-    "README.md",
-    "LICENSE",
-    "LICENSE-PSF",
-    "NOTICE",
     # "CHANGELOG.md",
 ]
 

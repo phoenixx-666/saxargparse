@@ -1328,8 +1328,13 @@ class SAXParser:
                 a user hook that chooses to exit.
         """
         self._stack = [self]
-        for ev in self._compile().iter_events(args):
-            self._dispatch(ev)
+        try:
+            for ev in self._compile().iter_events(args):
+                self._dispatch(ev)
+        finally:
+            # An error (or SystemExit) inside a subparser would otherwise
+            # leave the child's frame on the stack.
+            self._stack = [self]
         return self.sink
 
     def main(self, argv=None) -> int:
