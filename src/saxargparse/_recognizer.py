@@ -11,7 +11,9 @@
 # `diff` against upstream `argparse.py` stays tiny.
 
 import re
-from gettext import gettext as _, ngettext
+from gettext import gettext as _
+
+from ._gettext import ngettext  # tolerates range nargs such as '2+'
 
 from ._constants import (
     SUPPRESS, OPTIONAL, ZERO_OR_MORE, ONE_OR_MORE, PARSER, REMAINDER,

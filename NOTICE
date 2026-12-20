@@ -33,6 +33,8 @@ Adaptations made to the copied code:
   into free functions. Removed the argparse Action class hierarchy, the
   'action' registry, and all namespace mutation. The recognizer logic
   itself is unchanged.
+  'ngettext' is imported from the local _gettext shim, which maps a
+  non-integer count (a range nargs such as '2+') to the plural form.
 
   _formatter.py — copied verbatim. Only the two import lines differ:
   '_colorize' is imported from the local backport shim, and SUPPRESS is
