@@ -77,21 +77,6 @@ def test_main_int_system_exit_unchanged(capsys):
     assert capsys.readouterr().err == ''
 
 
-def test_plain_override_of_decorated_method_raises():
-    """A non-decorated method cannot silently shadow a decorated one."""
-    class Base(SAXParser):
-        @argument('--foo')
-        def _foo(self, ev):
-            pass
-
-    class Sub(Base):
-        def _foo(self, ev):      # forgot @argument
-            pass
-
-    with pytest.raises(ValueError, match='without re-decorating'):
-        Sub()._compile()
-
-
 def test_redecorated_override_works():
     """Re-applying the decorator on the override is the valid path."""
     calls = []

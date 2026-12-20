@@ -271,6 +271,36 @@ class ProdGit(Git):
         name = 'deploy'
 ```
 
+### Overriding and removing inherited options
+
+A subclass can change an inherited option in three ways, depending on what it assigns to the method's name:
+
+```python
+class Base(SAXParser):
+    @argument('--level', type=int, help='verbosity')
+    def _level(self, ev):
+        self.level = ev.values
+
+class Audited(Base):
+    def _level(self, ev):              # plain method: same option, new handler
+        super()._level(ev)             # the inherited handler is still reachable
+        self.audit.append(ev.values)
+
+class Quiet(Base):
+    _level = None                      # None: remove the option entirely
+
+class Verbose(Base):
+    @argument('--level', type=int, default=3)   # decorated: redeclare it
+    def _level(self, ev):
+        self.level = ev.values
+```
+
+- A **plain method** keeps the inherited declaration (flags, `type`, `nargs`, `help`, group membership, position in `--help`) and replaces only the handler.
+- **`None`** removes the option: it disappears from `--help` and is no longer recognised. A deeper subclass can bring it back by decorating the name again.
+- A **decorated method** redeclares the option, replacing both declaration and handler.
+
+Shadowing a decorated method with something else (a property, a constant, ...) raises `ValueError` when the parser is built.
+
 ### Deprecation and `single`
 
 ```python

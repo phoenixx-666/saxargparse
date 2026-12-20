@@ -54,7 +54,9 @@ never write ``arg_group(...)`` expecting an instance back. See each
 namespace class's docstring for the three usage modes.
 """
 
+import copy
 import sys
+import types
 from collections.abc import Callable
 from typing import Any
 
@@ -840,46 +842,74 @@ mutex_group = _MutexGroupNamespace()
 
 # ------------------------------------------------------------- collection
 def _collect_action_methods(cls):
-    """Return the class's decorated methods, base-first, deduped by name.
+    """Return the class's action methods, base-first, one per attribute name.
 
-    Walks ``cls.__mro__`` most-derived-first, collecting each class's
-    surviving :class:`_ActionMethod` instances by attribute name. A
-    subclass method shadows a base method of the same name — the base
-    version is dropped from the result. Then the collected classes are
-    reversed, giving base-first order for rendering.
+    Each attribute name is resolved from its *most-derived* definition in
+    ``cls.__mro__``:
+
+    * **A decorated method** wins over everything below it. Re-applying
+      ``@argument`` re-declares the option: the new declaration *and* the
+      new handler replace the inherited ones.
+    * **``None``** removes the option. The inherited declaration is
+      dropped, so it does not appear in ``--help`` or match on ``argv``.
+      A deeper subclass can bring it back by decorating the name again;
+      a plain method defined *after* a removal is just an ordinary method
+      and does not resurrect the option.
+    * **A plain function** overriding a decorated method keeps the
+      inherited declaration — flags, ``type``, ``nargs``, ``help``, group
+      membership and its position in ``--help`` — and only replaces the
+      handler body. ``super()`` reaches the inherited handler as usual.
+
+    Methods are returned in base-first order of their *declarations*, so
+    help output is rendered in a stable order.
 
     Raises:
-        ValueError: If a plain (non-decorated) method shadows a
-            decorated method from a base class. Re-decorate the
-            override or rename it.
+        ValueError: If a decorated method is shadowed by something that
+            is neither a plain function nor ``None`` (a property, a
+            staticmethod, a constant, ...).
     """
-    # --- Detect plain overrides of decorated methods ----------------------
     mro = cls.__mro__
-    for i, less_derived in enumerate(mro):
-        for name, value in vars(less_derived).items():
-            if not isinstance(value, _ActionMethod):
-                continue
-            for more_derived in mro[:i]:
-                if name in vars(more_derived):
-                    more_value = vars(more_derived)[name]
-                    if not isinstance(more_value, _ActionMethod):
-                        raise ValueError(
-                            f'{more_derived.__qualname__}.{name} overrides '
-                            f'the decorated method '
-                            f'{less_derived.__qualname__}.{name} without '
-                            f're-decorating. Re-apply the decorator or '
-                            f'rename the method.'
-                        )
+    declared = {name for base in mro for name, value in vars(base).items()
+                if isinstance(value, _ActionMethod)}
 
-    # --- Normal collection ------------------------------------------------
-    seen_names: set[str] = set()
+    # name -> (index in the MRO of the class that declares it, method)
+    resolved: dict[str, tuple[int, _ActionMethod]] = {}
+    for name in declared:
+        chain = [(i, vars(base)[name]) for i, base in enumerate(mro)
+                 if name in vars(base)]            # most-derived first
+        top_index, top = chain[0]
+        if isinstance(top, _ActionMethod):
+            resolved[name] = (top_index, top)
+            continue
+        if top is None:
+            continue                                # option removed
+
+        # A plain attribute shadows a declaration further down: find it.
+        declaration = None
+        for index, value in chain[1:]:
+            if isinstance(value, _ActionMethod):
+                declaration = (index, value)
+                break
+            if value is None:
+                break                               # removed below: stays removed
+        if declaration is None:
+            continue                                # ordinary method of a removed option
+        decl_index, decl = declaration
+        if not isinstance(top, types.FunctionType):
+            raise ValueError(
+                f'{mro[top_index].__qualname__}.{name} shadows the decorated '
+                f'method {mro[decl_index].__qualname__}.{name} with a '
+                f'{type(top).__name__}. Define a plain method to override the '
+                f'handler, re-apply the decorator to redeclare the option, or '
+                f'set it to None to remove the option.')
+        override = copy.copy(decl)                  # keep the declaration ...
+        override.func = top                         # ... replace the handler
+        resolved[name] = (decl_index, override)
+
     per_class: list[list[_ActionMethod]] = []
-    for base in cls.__mro__:
-        methods: list[_ActionMethod] = []
-        for name, value in vars(base).items():
-            if isinstance(value, _ActionMethod) and name not in seen_names:
-                seen_names.add(name)
-                methods.append(value)
+    for index, base in enumerate(mro):
+        methods = [resolved[name][1] for name in vars(base)
+                   if name in resolved and resolved[name][0] == index]
         if methods:
             per_class.append(methods)
     out: list[_ActionMethod] = []
