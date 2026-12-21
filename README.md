@@ -303,6 +303,19 @@ Removing options from a group simply shrinks it. An `arg_group` keeps its remain
 
 Shadowing a decorated method with something else (a property, a constant, ...) raises `ValueError` as soon as the class is defined.
 
+### Help formatting
+
+The four stock argparse formatters are importable, along with `HelpFormatter` itself for your own subclasses:
+
+```python
+from saxargparse import SAXParser, RawTextHelpFormatter
+
+class CLI(SAXParser):
+    FORMATTER = RawTextHelpFormatter     # keep the line breaks in help texts
+```
+
+`Parser(formatter_class=...)` and the `ArgumentParser` facade accept the same classes. `RawDescriptionHelpFormatter` keeps line breaks in descriptions and epilogs, `RawTextHelpFormatter` keeps them everywhere, `ArgumentDefaultsHelpFormatter` appends `(default: …)` to each help text, and `MetavarTypeHelpFormatter` uses the type's name as the metavar. As in argparse, only the class names are public API; their methods are implementation details.
+
 ### Deprecation and `single`
 
 ```python

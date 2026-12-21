@@ -135,6 +135,24 @@ Errors
 .. autoclass:: MutexRequiredEvent
    :members:
 
+Help formatting
+---------------
+
+Pass one of these as ``SAXParser.FORMATTER``, ``Parser(formatter_class=...)``
+or ``ArgumentParser(formatter_class=...)``. As in :mod:`argparse`, only the
+class names are public API; the formatters' methods are implementation
+details.
+
+.. autoclass:: HelpFormatter
+
+.. autoclass:: RawDescriptionHelpFormatter
+
+.. autoclass:: RawTextHelpFormatter
+
+.. autoclass:: ArgumentDefaultsHelpFormatter
+
+.. autoclass:: MetavarTypeHelpFormatter
+
 Actions and constants
 ---------------------
 

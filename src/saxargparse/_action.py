@@ -88,8 +88,8 @@ class Action:
             - ``'A...'`` — subparser-style (internal, not user-facing).
 
             Range strings with a positive minimum set
-            ``required=True`` on positionals (see
-            :meth:`Parser._get_positional_kwargs`).
+            ``required=True`` on positionals (the parser does this when
+            the argument is added).
         default: Value for ``DefaultEvent`` when the action doesn't
             fire. ``SUPPRESS`` skips the default entirely (no event,
             no attribute written). Strings are converted via ``type=``
@@ -266,8 +266,8 @@ def make_action(*, option_strings, dest, nargs=None, default=None,
     Args:
         option_strings: Option spellings. Empty list for positionals.
         dest: Destination name. Required — inference from
-            ``option_strings`` happens in
-            :meth:`Parser._get_optional_kwargs`, not here.
+            ``option_strings`` happens in the
+            parser when the argument is added, not here.
         nargs: Argument count. Accepts the full range documented on
             :attr:`Action.nargs`. Mutually exclusive with ``flag=True``.
         default: Value for ``DefaultEvent`` when the action doesn't
@@ -275,7 +275,8 @@ def make_action(*, option_strings, dest, nargs=None, default=None,
         type: Per-token converter. ``None`` means ``str``.
         choices: Allowed values, checked after ``type=``.
         required: Must fire at least once (options) — positionals get
-            this auto-set by :meth:`Parser._get_positional_kwargs`.
+            this auto-set by the parser when the
+            argument is added.
         help: Help text. ``SUPPRESS`` hides the action.
         metavar: Replacement for ``dest.upper()`` in help. Tuple for
             ``nargs > 1``.

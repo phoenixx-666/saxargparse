@@ -679,7 +679,7 @@ class _ArgGroupNamespace:
         return deco
 
 
-#: Singleton for ``@arg_group`` decorators. See :class:`_ArgGroupNamespace`.
+#: Singleton for ``@arg_group`` decorators.
 arg_group = _ArgGroupNamespace()
 
 
@@ -687,9 +687,8 @@ arg_group = _ArgGroupNamespace()
 class _MutexGroupNamespace:
     """Namespace object for ``@mutex_group`` decorators.
 
-    ``mutex_group`` is a singleton of this class. Structurally
-    identical to :class:`_ArgGroupNamespace` but with different
-    semantics — mutex groups don't render as help sections; they
+    ``mutex_group`` is a singleton of this class. It works like
+    ``arg_group`` but with different semantics — mutex groups don't render as help sections; they
     enforce at-most-one-member-fires (or exactly-one when ``required``).
 
     **Three modes**, same as ``@arg_group``:
@@ -836,7 +835,7 @@ class _MutexGroupNamespace:
         return deco
 
 
-#: Singleton for ``@mutex_group`` decorators. See :class:`_MutexGroupNamespace`.
+#: Singleton for ``@mutex_group`` decorators.
 mutex_group = _MutexGroupNamespace()
 
 
@@ -927,8 +926,8 @@ class SAXParser:
     The class **is** the CLI. Each ``@argument`` on a method declares
     one action; the method body handles that action's events. On first
     ``parse()``, the class compiles to a :class:`~saxargparse.Parser`
-    via :func:`_walk` and dispatches every event to the appropriate
-    hook or method body.
+    and dispatches every event to the appropriate hook or method
+    body.
 
     .. code-block:: python
 
@@ -998,7 +997,7 @@ class SAXParser:
     USAGE: str | None = None
 
     #: Help formatter class. ``None`` uses the argparse-style
-    #: :class:`~saxargparse._formatter.HelpFormatter`.
+    #: :class:`~saxargparse.HelpFormatter`.
     FORMATTER: type[HelpFormatter] | None = None
 
     #: Enable ANSI colors in ``--help`` when the stream supports it.

@@ -53,6 +53,13 @@ from ._events import (
     WarningEvent,
     WrongArgCountEvent,
 )
+from ._formatter import (
+    ArgumentDefaultsHelpFormatter,
+    HelpFormatter,
+    MetavarTypeHelpFormatter,
+    RawDescriptionHelpFormatter,
+    RawTextHelpFormatter,
+)
 from ._parser import ArgGroup, MutexGroup, Parser, SubParsersAction
 from ._sax import SAXParser, arg_group, argument, help, mutex_group, version
 
@@ -61,6 +68,8 @@ __all__ = [  # noqa: RUF022
     'SUPPRESS', 'OPTIONAL', 'ZERO_OR_MORE', 'ONE_OR_MORE', 'PARSER',
     'REMAINDER', 'ArgumentError', 'ArgumentTypeError', 'Namespace',
     'Action', 'HelpAction', 'VersionAction', 'make_action',
+    'HelpFormatter', 'RawDescriptionHelpFormatter', 'RawTextHelpFormatter',
+    'ArgumentDefaultsHelpFormatter', 'MetavarTypeHelpFormatter',
     'StartEvent', 'OptionEvent', 'PositionalEvent', 'DefaultEvent',
     'HelpRequestedEvent', 'VersionRequestedEvent', 'ErrorEvent',
     'AmbiguousOptionEvent', 'WrongArgCountEvent',

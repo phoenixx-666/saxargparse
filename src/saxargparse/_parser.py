@@ -971,7 +971,7 @@ class Parser:
         """Yield events as argv is consumed. **The streaming primitive.**
 
         The core loop that everything else builds on. Yields frozen
-        :mod:`saxargparse._events` instances in left-to-right argv
+        :class:`~saxargparse.Event` instances in left-to-right argv
         order. No mutation of any target — consumers fold events into
         a target themselves (``parse_into`` / ``parse_args``) or
         dispatch to hooks (``SAXParser``).
@@ -1640,8 +1640,8 @@ class Parser:
 
         Args:
             formatter: Optional :class:`HelpFormatter` instance.
-                ``None`` (default) creates one via
-                :meth:`_get_formatter`.
+                ``None`` (default) creates one from the parser's
+                ``formatter_class``.
 
         Returns:
             The usage text, including the trailing blank line
@@ -1667,7 +1667,8 @@ class Parser:
 
         Args:
             formatter: Optional :class:`HelpFormatter` instance.
-                ``None`` uses :meth:`_get_formatter`.
+                ``None`` creates one from the parser's
+                ``formatter_class``.
 
         Returns:
             The complete help text as a string. Callers typically

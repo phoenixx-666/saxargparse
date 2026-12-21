@@ -177,7 +177,8 @@ class ArgumentParser(Parser):
 
     **What works** — matches argparse one-for-one:
 
-    - Constructor signature (see :meth:`__init__` for excluded kwargs).
+    - Constructor signature (minus the kwargs listed under *What fails
+      loudly* below).
     - ``add_argument()`` with ``nargs=``, ``type=``, ``default=``,
       ``choices=``, ``help=``, ``metavar=``, ``required=``,
       ``deprecated=``, ``dest=``, ``single=``.
@@ -302,8 +303,8 @@ class ArgumentParser(Parser):
             **kwargs: ``title=``, ``description=``, ``id=``.
 
         Returns:
-            :class:`_ArgGroupProxy` — a proxy with ``.add_argument()``
-            that routes actions into this group.
+            A proxy with ``.add_argument()`` that routes actions into
+            this group.
         """
         title = args[0] if args else kwargs.pop('title', None)
         description = (args[1] if len(args) > 1
@@ -322,8 +323,8 @@ class ArgumentParser(Parser):
             **kwargs: Only ``required=`` (bool) is accepted.
 
         Returns:
-            :class:`_MutexGroupProxy` — a proxy with ``.add_argument()``
-            that routes actions into this mutex group.
+            A proxy with ``.add_argument()`` that routes actions into
+            this mutex group.
         """
         required = kwargs.pop('required', False)
         mid = f'_mutex_{len(self._mutex_groups)}'
@@ -342,7 +343,7 @@ class ArgumentParser(Parser):
                 ``title=``, ``description=``, ``metavar=``, ``help=``.
 
         Returns:
-            :class:`_SubParsersProxy`.
+            A proxy with ``.add_parser(name, **kwargs)``.
         """
         action = super().add_subparsers(**kwargs)
         return _SubParsersProxy(self, action)
