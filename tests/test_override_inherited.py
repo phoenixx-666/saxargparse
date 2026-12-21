@@ -5,7 +5,7 @@ handler; ``None`` removes the option; a decorated method redeclares it.
 """
 import pytest
 
-from saxargparse import SAXParser, arg_group, argument
+from saxargparse import SAXParser, arg_group, argument, mutex_group
 
 
 def _help(cls, capsys):
@@ -214,15 +214,145 @@ def test_none_on_a_name_that_was_never_an_option_is_just_an_attribute():
     Sub().parse([])                              # nothing to resolve, no error
 
 
-# ---- shadowing with something that is neither a function nor None ---------
+# ---- removing options from groups -----------------------------------------
 
-@pytest.mark.parametrize('shadow', [
+def _mutex_cli(required):
+    class Mx(SAXParser):
+        PROG = 't'
+
+        @mutex_group('fmt', required=required)
+        @argument('--json', flag=True)
+        def _j(self, ev):
+            pass
+
+        @mutex_group('fmt', required=required)
+        @argument('--yaml', flag=True)
+        def _y(self, ev):
+            pass
+
+    return Mx
+
+
+def _usage(cls, capsys):
+    return _help(cls, capsys).splitlines()[0]
+
+
+def test_required_mutex_group_losing_a_member_makes_the_other_required(capsys):
+    class Sub(_mutex_cli(required=True)):
+        _y = None
+
+    assert _usage(Sub, capsys) == 'usage: t [-h] --json'
+    with pytest.raises(Exception, match='--json is required'):
+        Sub().parse([])
+    Sub().parse(['--json'])
+
+
+def test_optional_mutex_group_losing_a_member_leaves_a_plain_option(capsys):
+    class Sub(_mutex_cli(required=False)):
+        _y = None
+
+    assert _usage(Sub, capsys) == 'usage: t [-h] [--json]'
+    Sub().parse([])
+    Sub().parse(['--json'])
+
+
+def test_mutex_group_losing_every_member_no_longer_applies(capsys):
+    class Sub(_mutex_cli(required=True)):
+        _j = None
+        _y = None
+
+    assert _usage(Sub, capsys) == 'usage: t [-h]'
+    Sub().parse([])                              # nothing is required any more
+
+
+def test_arg_group_losing_every_member_disappears_from_help(capsys):
+    class Net(SAXParser):
+        PROG = 't'
+
+        @arg_group('Network')
+        @argument('--host')
+        def _host(self, ev):
+            pass
+
+        @arg_group('Network')
+        @argument('--port')
+        def _port(self, ev):
+            pass
+
+        @argument('--other')
+        def _other(self, ev):
+            pass
+
+    class Some(Net):
+        _port = None
+
+    class NoNet(Some):
+        _host = None
+
+    assert 'Network' in _help(Some, capsys)
+    out = _help(NoNet, capsys)
+    assert 'Network' not in out and '--other' in out
+
+
+# ---- shadowing with something that is neither a function nor None ---------
+# The error is raised at the class statement, not at the first parse().
+
+SHADOWS = [
     'property(lambda self: 1)',
     'staticmethod(lambda ev: None)',
     '42',
-])
-def test_shadowing_a_decorated_method_with_a_non_function_is_an_error(shadow):
+]
+
+
+@pytest.mark.parametrize('shadow', SHADOWS)
+def test_shadowing_a_decorated_method_fails_at_class_definition(shadow):
     ns = {'Base': Base}
-    exec(f'class Sub(Base):\n    _level = {shadow}\n', ns)
     with pytest.raises(ValueError, match='shadows the decorated method'):
-        ns['Sub']().parse([])
+        exec(f'class Sub(Base):\n    _level = {shadow}\n', ns)
+
+
+def test_the_error_names_the_class_and_the_way_out():
+    ns = {'Base': Base}
+    with pytest.raises(ValueError) as ei:
+        exec('class Broken(Base):\n    _level = 42\n', ns)
+    msg = str(ei.value)
+    assert 'Broken._level' in msg and 'Base._level' in msg
+    assert 'None' in msg and 're-apply the decorator' in msg
+
+
+def test_a_bad_override_in_a_subcommand_fails_when_the_outer_class_is_built():
+    with pytest.raises(ValueError, match='shadows the decorated method'):
+        class Root(SAXParser):
+            class Child(Base):
+                name = 'child'
+                _level = property(lambda self: 1)
+
+
+def test_valid_overrides_and_removals_are_accepted_at_class_definition():
+    class Plain(Base):
+        def _level(self, ev):
+            pass
+
+    class Removed(Base):
+        _level = None
+
+    class Redeclared(Base):
+        @argument('--level')
+        def _level(self, ev):
+            pass
+
+    assert issubclass(Plain, Base) and issubclass(Removed, Base) and issubclass(Redeclared, Base)
+
+
+def test_init_subclass_stays_cooperative_with_mixins_and_class_keywords():
+    seen = []
+
+    class Hook:
+        def __init_subclass__(cls, tag=None, **kwargs):
+            super().__init_subclass__(**kwargs)
+            seen.append((cls.__name__, tag))
+
+    class Mixed(SAXParser, Hook, tag='x'):
+        pass
+
+    assert seen == [('Mixed', 'x')]

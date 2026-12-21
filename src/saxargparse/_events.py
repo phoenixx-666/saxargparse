@@ -72,11 +72,19 @@ class Event:
     chain with a fallback that raises, or ignores unknown events on
     purpose.
 
-    The class has no fields and is not meant to be instantiated
-    directly. It is a frozen, slotted dataclass so that its subclasses
-    stay frozen and ``__dict__``-free: a plain base class would give
-    every event instance a ``__dict__`` again.
+    The class is abstract: ``Event()`` raises :class:`TypeError`. It has
+    no fields and exists only to be subclassed. It is a frozen, slotted
+    dataclass so that its subclasses stay frozen and ``__dict__``-free: a
+    plain base class would give every event instance a ``__dict__``
+    again.
     """
+
+    def __init__(self) -> None:
+        # Every subclass dataclass generates its own __init__, so this runs
+        # only for a direct Event(). Unlike a __new__ guard, it costs nothing
+        # per event, and abc.ABC cannot do it without an abstract method.
+        raise TypeError('Event is an abstract base class; '
+                        'instantiate one of its subclasses')
 
 
 # ---------------------------------------------------------------------------

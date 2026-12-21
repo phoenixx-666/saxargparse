@@ -841,7 +841,7 @@ mutex_group = _MutexGroupNamespace()
 
 
 # ------------------------------------------------------------- collection
-def _collect_action_methods(cls):
+def _collect_action_methods(cls: type) -> list[_ActionMethod]:
     """Return the class's action methods, base-first, one per attribute name.
 
     Each attribute name is resolved from its *most-derived* definition in
@@ -866,7 +866,9 @@ def _collect_action_methods(cls):
     Raises:
         ValueError: If a decorated method is shadowed by something that
             is neither a plain function nor ``None`` (a property, a
-            staticmethod, a constant, ...).
+            staticmethod, a constant, ...). ``SAXParser.__init_subclass__``
+            calls this function, so the error surfaces at the ``class``
+            statement.
     """
     mro = cls.__mro__
     declared = {name for base in mro for name, value in vars(base).items()
@@ -1031,6 +1033,13 @@ class SAXParser:
 
     #: Help text on the subparser group line itself.
     SUBPARSERS_HELP: str | None = None
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        # Resolve the action methods now, so a misuse (for example shadowing
+        # a decorated method with a property) fails at the ``class`` statement
+        # instead of at the first parse().
+        _collect_action_methods(cls)
 
     def __init__(self, sink=None, parent=None):
         """Construct a handler instance.

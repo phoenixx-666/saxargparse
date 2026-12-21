@@ -299,7 +299,9 @@ class Verbose(Base):
 - **`None`** removes the option: it disappears from `--help` and is no longer recognised. A deeper subclass can bring it back by decorating the name again.
 - A **decorated method** redeclares the option, replacing both declaration and handler.
 
-Shadowing a decorated method with something else (a property, a constant, ...) raises `ValueError` when the parser is built.
+Removing options from a group simply shrinks it. An `arg_group` keeps its remaining options and disappears from `--help` once it has none. A `mutex_group` that loses a member keeps the rest, so if the group was `required=True` the one remaining option becomes required; a group that loses every member no longer applies.
+
+Shadowing a decorated method with something else (a property, a constant, ...) raises `ValueError` as soon as the class is defined.
 
 ### Deprecation and `single`
 

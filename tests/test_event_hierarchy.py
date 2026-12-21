@@ -131,3 +131,23 @@ def test_stream_yields_only_events_between_start_and_end():
     assert {'OptionEvent', 'PositionalEvent', 'DefaultEvent', 'InvalidValueEvent',
             'RequiredMissingEvent', 'UnknownOptionEvent',
             'SubparserStartEvent', 'SubparserEndEvent'} <= kinds
+
+
+def test_event_base_class_is_abstract():
+    with pytest.raises(TypeError, match='abstract'):
+        Event()
+
+
+@pytest.mark.parametrize('cls', sorted((c for n, c in _module_event_classes().items() if n != 'Event'),
+                                       key=lambda c: c.__name__))
+def test_every_concrete_event_still_instantiates_copies_and_replaces(cls):
+    # The abstract guard lives in Event.__init__, which subclasses never call.
+    import copy
+    import pickle
+    fields = [f for f in dataclasses.fields(cls) if f.init]
+    ev = cls(**{f.name: None for f in fields})
+    assert isinstance(ev, Event)
+    assert copy.copy(ev) == ev and copy.deepcopy(ev) == ev
+    assert pickle.loads(pickle.dumps(ev)) == ev
+    if fields:
+        assert dataclasses.replace(ev, **{fields[0].name: 1}) != ev

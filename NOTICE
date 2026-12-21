@@ -9,7 +9,8 @@ MIT License
 Original code in this distribution — the SAXParser class hierarchy, the
 event model, the parser engine's event-driven structure, the declarative
 decorator surface (@argument, @help, @version, @arg_group, @mutex_group),
-the argparse-compat facade, the CLI, tests, examples, and documentation —
+the argparse-compat facade, the small local shims (_gettext,
+_colorize_backport), tests, examples, and documentation —
 is licensed under the MIT License. See the LICENSE file for the full text.
 
 Python Software Foundation License Version 2
