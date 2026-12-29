@@ -249,8 +249,15 @@ class Namespace:
 
     def __repr__(self):
         """Render as ``Namespace(a=1, b='x')`` — argparse's format."""
-        items = ', '.join(f'{k}={v!r}' for k, v in vars(self).items())
-        return f'Namespace({items})'
+        args, star_args = [], {}
+        for name, value in vars(self).items():
+            if name.isidentifier():
+                args.append(f'{name}={value!r}')
+            else:
+                star_args[name] = value
+        if star_args:
+            args.append(f'**{star_args!r}')
+        return f'Namespace({", ".join(args)})'
 
 
 def _prog_name(prog=None):

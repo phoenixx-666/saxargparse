@@ -318,7 +318,7 @@ class Parser:
                  argument_default=None, allow_abbrev=True,
                  add_help=True, eager_help=True,
                  formatter_class=HelpFormatter,
-                 color=True):
+                 color=True, suggest_on_error=True):
         """Construct a parser.
 
         All arguments are optional; the defaults produce an
@@ -381,6 +381,7 @@ class Parser:
         self.allow_abbrev = allow_abbrev
         self.add_help = add_help
         self.eager_help = eager_help
+        self._suggest_on_error = suggest_on_error
         self.formatter_class = formatter_class
         self.color = color
 
@@ -967,12 +968,14 @@ class Parser:
         return None
 
     # ---------------------------------------------------------------- parse
-    def iter_events(self, args=None):
+    def iter_events(self, args=None, *, intermixed=False):
         """Yield events as argv is consumed. **The streaming primitive.**
 
         The core loop that everything else builds on. Yields frozen
         :class:`~saxargparse.Event` instances in left-to-right argv
-        order. No mutation of any target — consumers fold events into
+        order. With ``intermixed=True`` positionals may be freely mixed
+        with options (argparse's ``parse_intermixed_args``): options are
+        consumed first, then the remaining positionals. No mutation of any target — consumers fold events into
         a target themselves (``parse_into`` / ``parse_args``) or
         dispatch to hooks (``SAXParser``).
 
@@ -1069,6 +1072,7 @@ class Parser:
                 return
 
         extras: list[str] = []
+        extras_pattern: list[str] = []      # 'O' for unknown options (intermixed mode)
         seen_actions: set[Action] = set()
         warned: set[tuple[Action, str]] = set()
 
@@ -1079,7 +1083,7 @@ class Parser:
                 mutex_of[a] = mg
         mutex_used: dict[str, Action] = {}       # mg id -> Action that fired
 
-        def fire(action, values, option_string=None):
+        def fire(action, values, option_string=None, used=True):
             """Emit the event for one matched action.
 
             Yields :class:`HelpRequestedEvent` or
@@ -1099,8 +1103,10 @@ class Parser:
                 return
 
             # Mutex violation check
+            # An option always counts as used; a positional only when it
+            # received arguments (argparse 3.14+).
             mg = mutex_of.get(action)
-            if mg is not None:
+            if mg is not None and used:
                 prior = mutex_used.get(mg.id)
                 if prior is not None and prior is not action:
                     name_part = (f' (mutually exclusive group: {mg.name!r})'
@@ -1120,7 +1126,7 @@ class Parser:
                     return
                 mutex_used[mg.id] = action
 
-            if action.deprecated:
+            if action.deprecated and (option_string is not None or used):
                 key = option_string or action.dest
                 if (action, key) not in warned:
                     warned.add((action, key))
@@ -1156,6 +1162,7 @@ class Parser:
                 return start + 1
             if tuples[0][0] is None:
                 extras.append(args[start])
+                extras_pattern.append('O')
                 yield UnknownOptionEvent(args[start])
                 return start + 1
 
@@ -1194,7 +1201,8 @@ class Parser:
                                     sep = ''
                             else:
                                 extras.append(char + explicit)
-                                return start + 1
+                                extras_pattern.append('O')
+                                break      # still apply the flags parsed so far
                         elif arg_count == 1:
                             action_tuples.append(
                                 (action, [explicit], option_string))
@@ -1220,7 +1228,7 @@ class Parser:
                         break
                 for a, raw, opt in action_tuples:
                     try:
-                        values = get_values(a, raw)
+                        values = get_values(a, raw, suggest=self._suggest_on_error)
                     except ArgumentError as err:
                         yield InvalidValueEvent(a, err.message)
                         return start
@@ -1267,7 +1275,7 @@ class Parser:
 
             arg_count, _, action, opt_string, raw = best
             try:
-                values = get_values(action, raw)
+                values = get_values(action, raw, suggest=self._suggest_on_error)
             except ArgumentError as err:
                 yield InvalidValueEvent(action, err.message)
                 return start + 1 + arg_count
@@ -1346,12 +1354,12 @@ class Parser:
                     yield from fire_subparser(action, raw)
                     continue
                 try:
-                    values = get_values(action, raw)
+                    values = get_values(action, raw, suggest=self._suggest_on_error)
                 except ArgumentError as err:
                     yield InvalidValueEvent(action, err.message)
                     return start
                 if values is not SUPPRESS:
-                    yield from fire(action, values)
+                    yield from fire(action, values, used=bool(raw))
             positionals[:] = positionals[len(counts):]
             return start
 
@@ -1361,7 +1369,7 @@ class Parser:
             nxt = start
             while nxt <= max_opt and nxt not in option_indices:
                 nxt += 1
-            if start != nxt:
+            if not intermixed and start != nxt:
                 end = yield from consume_positionals(start)
                 if end > start:
                     start = end
@@ -1370,15 +1378,39 @@ class Parser:
             if start not in option_indices:
                 strings = args[start:nxt]
                 extras.extend(strings)
-                for s in strings:
-                    yield UnknownPositionalEvent(s)
+                extras_pattern.extend(pattern[start:nxt])
+                if not intermixed:
+                    for s in strings:
+                        yield UnknownPositionalEvent(s)
                 start = nxt
             start = yield from consume_optional(start)
 
-        end = yield from consume_positionals(start)
-        for s in args[end:]:
-            extras.append(s)
-            yield UnknownPositionalEvent(s)
+        if not intermixed:
+            end = yield from consume_positionals(start)
+            for s in args[end:]:
+                extras.append(s)
+                yield UnknownPositionalEvent(s)
+        else:
+            # Options are consumed first; every positional that is left over
+            # (anywhere in argv) is then matched against the positionals.
+            extras.extend(args[start:])
+            extras_pattern.extend(pattern[start:])
+            extras_pattern = ''.join(extras_pattern)
+            args = [s for s, c in zip(extras, extras_pattern) if c != 'O']
+            pattern = extras_pattern.replace('O', '')
+            stop = yield from consume_positionals(0)
+            # unknown options and unconsumed positionals stay in extras
+            kept, leftover = [], []
+            for s, c in zip(extras, extras_pattern):
+                if c != 'O' and stop:
+                    stop -= 1
+                    continue
+                kept.append(s)
+                if c != 'O':
+                    leftover.append(s)
+            extras[:] = kept
+            for s in leftover:
+                yield UnknownPositionalEvent(s)
 
         for action in self._actions:
             if action in seen_actions or action.default is SUPPRESS:

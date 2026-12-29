@@ -89,7 +89,9 @@ include = [
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["src", "tests", "examples"]
+src = ["src", "tests", "examples", "tools"]
+# vendored from CPython (see NOTICE); kept byte-for-byte
+extend-exclude = ["tests/cpython_argparse/test_argparse.py"]
 
 [tool.ruff.lint]
 select = [

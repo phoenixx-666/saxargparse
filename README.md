@@ -150,7 +150,7 @@ Any `nargs` shape argparse supports, plus ranges:
 ```python
 @argument('--pair', nargs='2+')       # 2 or more
 @argument('--items', nargs='2-4')     # 2 to 4 inclusive
-@argument('--color', nargs='0-1')     # 0 or 1, same as '?'
+@argument('--color', nargs='0-1')     # 0 or 1 values, delivered as a list
 ```
 
 ### Multi-handler options

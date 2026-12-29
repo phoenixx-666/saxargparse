@@ -83,7 +83,8 @@ class Action:
             - ``'+'`` — one or more.
             - ``'2+'`` — two or more (range extension).
             - ``'2-4'`` — between two and four inclusive (range extension).
-            - ``'0-1'`` — same as ``'?'`` (range extension).
+            - ``'0-1'`` — zero or one value, always delivered as a list (range
+              extension; ``'?'`` unwraps its value like argparse does).
             - ``'...'`` — remainder (consume all tokens verbatim).
             - ``'A...'`` — subparser-style (internal, not user-facing).
 
@@ -132,6 +133,7 @@ class Action:
     option_strings: list[str] = field(default_factory=list)
     dest: str = ''
     nargs: str | int | None = None
+    const: Any = None
     default: Any = None
     type: Callable[[str], Any] | None = None
     choices: Any = None
@@ -140,6 +142,25 @@ class Action:
     metavar: Any = None
     deprecated: bool = False
     single: bool = False
+
+    def _get_kwargs(self) -> list[tuple[str, Any]]:
+        names = ['option_strings', 'dest', 'nargs', 'const', 'default', 'type',
+                 'choices', 'required', 'help', 'metavar', 'deprecated']
+        return [(name, getattr(self, name)) for name in names]
+
+    def __repr__(self) -> str:
+        args = ', '.join(f'{name}={value!r}' for name, value in self._get_kwargs())
+        return f'{type(self).__name__}({args})'
+
+    def __call__(self, parser: Any, namespace: Any, values: Any,
+                 option_string: str | None = None) -> None:
+        """Apply the argument to ``namespace`` (argparse's action protocol).
+
+        Subclass and override this to define a custom action for the
+        :class:`~saxargparse.ArgumentParser` facade. The event-driven API
+        (``Parser``, ``SAXParser``) never calls it.
+        """
+        raise NotImplementedError('.__call__() not defined')
 
     def format_usage(self) -> str:
         """Return the option string used in the usage line.

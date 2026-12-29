@@ -121,7 +121,11 @@ def match_arguments_partial(actions, arg_strings_pattern):
 
 def get_value(action, arg_string):
     # (unchanged)
-    type_func = action.type or str
+    type_func = getattr(action, '_type_func', None)
+    if type_func is None:
+        type_func = str if action.type is None else action.type
+    if not callable(type_func):
+        raise TypeError(f'{type_func!r} is not callable')
     try:
         return type_func(arg_string)
     except ArgumentTypeError as err:
@@ -152,24 +156,49 @@ def check_value(action, value, *, suggest=True):
         raise ArgumentError(action, msg)
 
 
-def get_values(action, arg_strings):
-    if (not arg_strings and action.nargs == ZERO_OR_MORE
+def get_values(action, arg_strings, *, suggest=True):
+    # Same logic as CPython 3.15's ArgumentParser._get_values.
+    # optional argument produces a default when not present
+    if not arg_strings and action.nargs == OPTIONAL:
+        if action.option_strings:
+            value = action.const
+        else:
+            value = action.default
+        if isinstance(value, str) and value is not SUPPRESS:
+            value = get_value(action, value)
+
+    # when nargs='*' on a positional, if there were no command-line args,
+    # use the default if it is anything other than None
+    elif (not arg_strings and action.nargs == ZERO_OR_MORE
             and not action.option_strings):
-        return action.default if action.default is not None else []
-    if len(arg_strings) == 1 and action.nargs is None:
+        if action.default is not None:
+            value = action.default
+        else:
+            value = []
+
+    # single argument or optional argument produces a single value
+    elif len(arg_strings) == 1 and action.nargs in [None, OPTIONAL]:
         arg_string, = arg_strings
-        v = get_value(action, arg_string)
-        check_value(action, v)
-        return v
-    if action.nargs == REMAINDER:
-        return [get_value(action, v) for v in arg_strings]
-    if action.nargs == PARSER:
-        v = [get_value(action, s) for s in arg_strings]
-        check_value(action, v[0])
-        return v
-    if action.nargs == SUPPRESS:
-        return SUPPRESS
-    v = [get_value(action, s) for s in arg_strings]
-    for item in v:
-        check_value(action, item)
-    return v
+        value = get_value(action, arg_string)
+        check_value(action, value, suggest=suggest)
+
+    # REMAINDER arguments convert all values, checking none
+    elif action.nargs == REMAINDER:
+        value = [get_value(action, v) for v in arg_strings]
+
+    # PARSER arguments convert all values, but check only the first
+    elif action.nargs == PARSER:
+        value = [get_value(action, v) for v in arg_strings]
+        check_value(action, value[0], suggest=suggest)
+
+    # SUPPRESS argument does not put anything in the namespace
+    elif action.nargs == SUPPRESS:
+        value = SUPPRESS
+
+    # all other types of nargs produce a list
+    else:
+        value = [get_value(action, v) for v in arg_strings]
+        for v in value:
+            check_value(action, v, suggest=suggest)
+
+    return value

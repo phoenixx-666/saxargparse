@@ -278,8 +278,12 @@ def test_nargs_0_1_positional_one_token():
     assert pos[0].values == ['a.txt']
 
 
-def test_nargs_0_1_equivalent_to_question_mark():
-    """'0-1' and '?' produce identical event values."""
+def test_nargs_0_1_matches_the_tokens_of_question_mark_but_keeps_lists():
+    """'0-1' accepts what '?' accepts, but values stay lists.
+
+    argparse's '?' unwraps its value (and yields ``const`` for a bare
+    option); the range spec '0-1' is a plain list like every other range.
+    """
     def evs_for(nargs):
         p = Parser(prog='tool', add_help=False)
         p.add_argument('--x', nargs=nargs)
@@ -287,7 +291,8 @@ def test_nargs_0_1_equivalent_to_question_mark():
                  if isinstance(e, OptionEvent)]
                 for argv in (['--x'], ['--x', 'v'])]
 
-    assert evs_for('0-1') == evs_for('?')
+    assert evs_for('0-1') == [[[]], [['v']]]
+    assert evs_for('?') == [[None], ['v']]
 
 
 def test_parse_into_writes_list_for_0_1():
